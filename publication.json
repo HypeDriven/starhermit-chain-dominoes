@@ -12,7 +12,7 @@
     "metadataSource": "starhermit.txt",
     "createdAt": "2026-08-17T19:14:24.889646+00:00",
     "coverArtSource": "manifest",
-    "coverArtUpdatedAt": "2026-12-01T18:57:42.928246+00:00",
+    "coverArtUpdatedAt": "2026-12-08T10:44:42.160899+00:00",
     "submittedByUserId": "2712e04e-461b-4d23-81ae-e40b429128a8",
     "submittedByUsername": "starhermit",
     "hosting": {
@@ -22,9 +22,9 @@
       "pinnedCommitSha": null,
       "deployedCommitSha": null,
       "deployError": null,
-      "deployedAt": "2026-12-01T18:57:41.735371+00:00",
+      "deployedAt": "2026-12-08T10:44:42.144311+00:00",
       "externalLaunchUrl": null,
-      "engineVersion": "1.55.0",
+      "engineVersion": "1.58.0",
       "deployWarning": null
     },
     "description": "Match domino ends, empty your hand, and keep your remaining pip count low to outscore your opponents.",
@@ -36,19 +36,19 @@
     "links": [],
     "isDisabled": false
   },
-  "publishedAt": "2026-12-01T18:57:43.097Z",
-  "sourceCommit": "edc7ebcccf6090497fdc5cb3f1cd6d867108f0f2",
-  "bytesReceived": 4795488,
-  "archiveSha256": "09fbb689daf8f1d24c2d5a21f8995eb3d51fa3b284e642ba43daf1c979559435",
+  "publishedAt": "2026-12-08T10:44:42.284Z",
+  "sourceCommit": "85982e984259182716c586fe1efc036e9c346f3e",
+  "bytesReceived": 4830275,
+  "archiveSha256": "1c10d53061fa6f985df27974ce217ae676d44cd49fe0f0ef233325f25c8dc226",
   "indexSha256": "26a82c10c6fc5d732518171be42092b3df1786ac0fca37d079a99bcadfe325b0",
   "result": {
     "clientPublished": true,
     "serverImageLoaded": false,
     "imageDigest": null,
-    "bytesReceived": 4795488,
+    "bytesReceived": 4830275,
     "mode": "replace",
     "filesRemoved": 0,
-    "engineVersion": "1.55.0",
+    "engineVersion": "1.58.0",
     "deployWarning": null
   },
   "liveVerification": {
