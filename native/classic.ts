@@ -14,7 +14,10 @@ for (const f of ["js/rules.js", "js/content.js", "js/ai.js", "js/progress.js", "
 
 // -- The shapes this client reads -------------------------------------------------
 export type DrawRule = "until-playable" | "one" | "none";
-export interface Ruleset { targetScore: number; maxRounds?: number; drawRule?: DrawRule; moveLimit?: number; maxPip?: number; handSize?: number }
+export type RulesKey = "draw" | "block" | "all-fives";
+export type TableChoice = DrawRule | "all-fives";
+export interface Ruleset { targetScore: number; maxRounds?: number; drawRule?: DrawRule; moveLimit?: number; maxPip?: number; handSize?: number; scoring?: "all-fives"; partnership?: boolean }
+type ActiveRuleset = Required<Omit<Ruleset, "scoring" | "partnership">> & Pick<Ruleset, "scoring" | "partnership">;
 export interface SeatCfg { id: string; name: string; kind: "human" | "ai"; difficulty?: string }
 export interface MatchConfig { seed: string; ruleset: Ruleset; players: SeatCfg[]; custom?: unknown }
 export interface Player { id: string; name: string; kind: "human" | "ai"; difficulty?: string; score: number; plays: number; draws: number; invalidActions: number }
@@ -22,12 +25,12 @@ export interface ChainTile { id: number; left: number; right: number }
 export interface State {
   phase: "active" | "round-over" | "match-over"; turn: number; round: number; tick: number;
   players: Player[]; hands: number[][]; boneyard: number[]; chain: ChainTile[];
-  leftEnd: number | null; rightEnd: number | null; ruleset: Required<Ruleset>;
+  leftEnd: number | null; rightEnd: number | null; ruleset: ActiveRuleset;
   roundResult: RoundResult | null; terminal: Terminal | null;
 }
-export interface RoundResult { reason: "domino" | "blocked"; winners: number[]; pipTotals: number[]; breakdown: { player: number; points: number }[] }
-export interface Terminal { reason: string; ranking: { player: number; score: number }[]; winner: number; scores: number[]; rounds: number; ticks: number; tied: boolean }
-export interface Cmd { type: "play" | "draw" | "pass"; tileId?: number; end?: "left" | "right" }
+export interface RoundResult { reason: "domino" | "blocked"; winners: number[]; pipTotals: number[]; teamPips?: [number, number]; winningTeams?: number[]; breakdown: { player: number; points: number; team?: number }[] }
+export interface Terminal { reason: string; ranking: { player: number; score: number }[]; winner: number; scores: number[]; rounds: number; ticks: number; tied: boolean; winningTeam?: number; teamScores?: [number, number] }
+export interface Cmd { type: "play" | "draw" | "pass"; tileId?: number; end?: "left" | "right"; fivesPoints?: number; hintText?: string }
 export interface Tutorial {
   id: string; title: string; intro: string; outro: string; seed?: string;
   setup: { ruleset: Ruleset; players: SeatCfg[] };
@@ -51,7 +54,7 @@ export interface View {
   players: { name: string; score: number; isTurn: boolean; isMe: boolean; handCount: number; plays: number }[];
   hotseat: boolean; myName: string; myTurn: boolean; legalEnds: ("left" | "right")[]; selectedPlayable: boolean;
   selectedTile: number | null; playableTiles: Record<number, ("left" | "right")[]>; canDraw: boolean; canPass: boolean;
-  phase: string; round: number; tick: number; targetScore: number; turnName: string; ruleset: Required<Ruleset>; elapsedMs: number;
+  phase: string; round: number; tick: number; targetScore: number; turnName: string; ruleset: ActiveRuleset; elapsedMs: number; endTotal?: number;
   tutorial: { text: string; highlight: { tileId?: number } | null; index: number; total: number } | null;
 }
 export interface Achievement { key: string; name: string; desc: string }
@@ -65,7 +68,8 @@ export interface Doc { v: number; profile: { name: string; guest: boolean }; pro
 export interface BoardEntry { name: string; score: number; mode: string; durationMs: number; won: boolean; at: number; contentId: string }
 export interface Results {
   terminal: Terminal; won: boolean; me: number; roundResult: RoundResult | null; players: Player[];
-  entry: { score: number; won: boolean; mode: string; durationMs: number }; unlocked: Achievement[]; stars: number; elapsedMs: number;
+  entry: { score: number; won: boolean; mode: string; durationMs: number; ruleset: Ruleset }; unlocked: Achievement[]; stars: number; elapsedMs: number;
+  submitScore: boolean;
   replay: { seed: string };
 }
 export interface Store {
@@ -108,6 +112,10 @@ interface RulesApi {
   serialize(s: State): string;
   deserialize(json: string): State;
   tileSet(maxPip: number): { a: number; b: number; double: boolean }[];
+  openEndTotal(s: State): number;
+  previewPlayScore(s: State, tileId: number, end: "left" | "right"): number;
+  teamForSeat(s: State, seat: number): number | null;
+  teamScores(s: State): [number, number] | null;
 }
 interface ContentApi {
   CONTENT_VERSION: number; THEMES: Theme[]; TUTORIALS: Tutorial[]; JOURNEY: Stage[]; CHALLENGES: Challenge[];
@@ -115,7 +123,7 @@ interface ContentApi {
   challengeToConfig(c: Challenge, name: string): MatchConfig;
   dailyForDate(d: Date): Daily;
   dailyToConfig(d: Daily, name: string): MatchConfig;
-  practiceConfig(o: { players: number; difficulty: string; targetScore: number; drawRule: string; seed?: string }, name: string): MatchConfig;
+  practiceConfig(o: { players: number; difficulty: string; targetScore: number; drawRule: DrawRule; scoring?: "all-fives"; partnership?: boolean; seed?: string }, name: string): MatchConfig;
   dailyNameText(d: Daily, tr: (k: string, v?: Record<string, string | number>) => string): string;
   dailyGoalText(d: Daily, tr: (k: string, v?: Record<string, string | number>) => string): string;
   themeById(id: string): Theme;
@@ -130,7 +138,9 @@ interface ProgressApi {
   DEFAULT_SETTINGS: Record<string, unknown>;
   checkSetting(key: string, v: unknown): unknown;
   ACHIEVEMENTS: Achievement[];
-  localBoard(): BoardEntry[];
+  rulesKey(ruleset: Pick<Ruleset, "scoring" | "drawRule"> | undefined): RulesKey;
+  rulesetStats(p: Progress, key: RulesKey): { games: number; wins: number; winRate: number; bestScore: number };
+  localBoard(key?: RulesKey): BoardEntry[];
 }
 
 const g = globalThis as unknown as {

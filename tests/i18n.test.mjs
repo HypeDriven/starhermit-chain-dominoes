@@ -28,9 +28,10 @@ export function usedKeys() {
   const P = require('../js/progress.js');
   for (const a of P.ACHIEVEMENTS) { keys.add(a.name); keys.add(a.desc); }
   // Daily goal and name variants (C.dailyGoalText / dailyNameText).
-  ["Today's shared table: first to {n}.", "Today's shared table: first to {n}, boneyard closed.", "Today's shared table: first to {n}, one draw per turn.", 'Daily Table — {date}'].forEach((k) => keys.add(k));
+  ["Today's shared table: first to {n}.", "Today's shared table: first to {n}, boneyard closed.", "Today's shared table: first to {n}, one draw per turn.",
+    "Today's shared table: first to {n} in All Fives.", "Today's shared table: first to {n} in All Fives, one draw per turn.", 'Daily Table — {date}'].forEach((k) => keys.add(k));
   // Seat names, AI levels, leaderboard mode labels and the practice table's name are translated where shown.
-  ['You', 'Guide', 'Player 1', 'Player 2', 'easy', 'medium', 'hard', 'daily', 'journey', 'challenge', 'practice', 'tutorial', 'Practice'].forEach((k) => keys.add(k));
+  ['You', 'Guide', 'Player 1', 'Player 2', 'Player 3', 'Player 4', 'easy', 'medium', 'hard', 'daily', 'journey', 'challenge', 'practice', 'tutorial', 'Practice'].forEach((k) => keys.add(k));
   return [...keys].filter((k) => /[A-Za-z]/.test(k) && !k.startsWith('starhermit.')).sort();
 }
 

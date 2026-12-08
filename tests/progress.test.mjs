@@ -5,6 +5,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
+import { readFileSync } from 'node:fs';
+import vm from 'node:vm';
 
 const require = createRequire(import.meta.url);
 const P = require('../js/progress.js');
@@ -92,4 +94,65 @@ test('achievements unlock once; the local board keeps the best 100', () => {
     assert.equal(b.length, 100);
     assert.equal(b[0].score, 104);
   } finally { delete globalThis.localStorage; }
+});
+
+test('ruleset stats are separate and independent installations merge without duplication', () => {
+  const a = P.normalize({});
+  const b = P.normalize({ progress: { stats: { matches: 18, wins: 7 } } });
+  assert.deepEqual(P.rulesetStats(b.progress, 'draw'), { games: 0, wins: 0, winRate: 0, bestScore: 0 });
+  for (const [doc, rules, won, score, id] of [
+    [a, { drawRule: 'one' }, true, 40, 'd-one'],
+    [a, { drawRule: 'none' }, false, 25, 'd-one'],
+    [a, { scoring: 'all-fives', drawRule: 'none' }, true, 80, 'd-one'],
+    [b, { drawRule: 'until-playable' }, false, 26, 'd-two'],
+    [b, { drawRule: 'until-playable' }, true, 90, 'd-two'],
+  ]) {
+    P.recordRulesetMatch(doc.progress, rules, won, score, id);
+  }
+  const merged = P.mergeDocs(a, b);
+  assert.deepEqual(P.rulesetStats(merged.progress, 'draw'), { games: 3, wins: 2, winRate: 66.7, bestScore: 90 });
+  assert.deepEqual(P.rulesetStats(merged.progress, 'block'), { games: 1, wins: 0, winRate: 0, bestScore: 25 });
+  assert.deepEqual(P.rulesetStats(merged.progress, 'all-fives'), { games: 1, wins: 1, winRate: 100, bestScore: 80 });
+  assert.deepEqual(P.mergeDocs(a, merged), merged);
+  assert.equal(merged.progress.stats.matches, 18);
+  assert.equal(merged.progress.stats.wins, 7);
+});
+
+test('local board reconstructs the known legacy rules and caps each board independently', () => {
+  const mem = new Map([
+    ['chaindominoes.localboard.v1', JSON.stringify([
+      { name: 'Old draw', score: 29, durationMs: 5000, ruleset: { drawRule: 'one' } },
+      { name: 'Old block', score: 11, durationMs: 8000, ruleset: { drawRule: 'none' } },
+      { name: 'Unknown', score: 999, durationMs: 5000 },
+    ])],
+  ]);
+  globalThis.localStorage = { getItem: k => mem.get(k), setItem: (k, v) => mem.set(k, v) };
+  try {
+    for (let i = 0; i < 105; i++) {
+      P.localSubmit({ name: 'Fives', score: i + 40, durationMs: 5000, ruleset: { scoring: 'all-fives', drawRule: 'none' } });
+    }
+    assert.deepEqual(P.localBoard('draw').map(row => row.name), ['Old draw']);
+    assert.deepEqual(P.localBoard('block').map(row => row.name), ['Old block']);
+    assert.equal(P.localBoard('all-fives').length, 100);
+    assert.equal(P.localBoard('all-fives')[0].score, 144);
+    assert.equal(P.localBoard()[0].name, 'Unknown');
+  } finally { delete globalThis.localStorage; }
+});
+
+test('the packaged score handler writes one exact board and retains the old score endpoint', () => {
+  const host = vm.createContext({});
+  vm.runInContext(readFileSync(new URL('../score-script.js', import.meta.url), 'utf8'), host);
+  for (const key of ['draw-score', 'block-score', 'all-fives-score', 'high-score']) {
+    const state = host.game.createSession({ now: 0 }).sessionState;
+    const submit = scores => host.game.onPlayerMessage({ sessionState: state, message: { from: 'player-one', data: { type: 'result', scores } } });
+    const result = submit({ [key]: 72 });
+    assert.deepEqual(Object.keys(result.scores), [key]);
+    assert.equal(result.scores[key]['player-one'], 72);
+    assert.equal(submit({ [key]: 90 }).ok, false);
+  }
+  for (const scores of [{ 'draw-score': 50, 'all-fives-score': 100 }, { 'block-score': 4.5 }, { 'unknown-score': 90 }]) {
+    const state = host.game.createSession({ now: 0 }).sessionState;
+    const result = host.game.onPlayerMessage({ sessionState: state, message: { from: 'player-one', data: { type: 'result', scores } } });
+    assert.equal(Object.keys(result.scores).length, 0);
+  }
 });

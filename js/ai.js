@@ -15,6 +15,7 @@
   function evaluate(state, p, action, difficulty) {
     const t = tileOf(state, action.tileId);
     let score = t.pips; // shed heavy tiles
+    if (state.ruleset.scoring === 'all-fives') score += R.previewPlayScore(state, t.id, action.end) * 2;
     const hand = state.hands[p].filter(id => id !== action.tileId);
 
     // Balance: after playing, prefer keeping tiles that match the ends.
@@ -38,7 +39,8 @@
       // Aggressive: if this empties the hand, huge bonus.
       if (state.hands[p].length === 1) score += 100;
       // End control: if the opponent just passed, keep their missing value open.
-      if (state.lastAction && state.lastAction.type === 'pass') {
+      if (state.lastAction && state.lastAction.type === 'pass' &&
+          (!state.ruleset.partnership || state.lastAction.player % 2 !== p % 2)) {
         score += (endsAfter.left === endsAfter.right) ? 3 : 0;
       }
     }

@@ -1,6 +1,6 @@
 # Chain Dominoes — Game Design Document (running spec)
 
-**Status:** shipped, v1.0.0 (`starhermit.txt`), content version 1, on the StarHermit engine 1.55.0. This document describes what the game does today, in
+**Status:** shipped, v1.0.0 (`starhermit.txt`), content version 1, on the StarHermit engine 1.58.0. This document describes what the game does today, in
 present tense. Anything the design wants that the code does not yet do is listed once, at the end, under
 "Design intent not yet implemented".
 
@@ -14,15 +14,15 @@ felt, go out first or hold the fewest pips when the table locks, and race an opp
 | Genre | Turn-based tile game (draw dominoes, double-six set) |
 | Players | 1 human vs 1-3 deterministic AI seats; 2 humans pass-and-play on one device; 2-4 humans through the hosted Game Script |
 | Session | One lesson 1-2 min; a journey stage 5-15 min; a daily table 5-10 min; a challenge 3-15 min |
-| Platforms | A StarHermit engine script game (engine 1.55.0, host API 1.55, `engine.minor=55`): played natively by the StarHermit client and in desktop and mobile browsers by the engine's web runtime from one package, any orientation |
+| Platforms | A StarHermit engine script game (engine 1.58.0, host API 1.58, `engine.minor=58`): played natively by the StarHermit client and in desktop and mobile browsers by the engine's web runtime from one package, any orientation |
 | Rendering | `starhermit:scene` draws the café tabletop (ceramic tiles, felt, props, lights, post effects); `starhermit:ui` draws every screen, the HUD, the chain strip and the hand tray of drawn domino tiles over it. The hand, end caps and action buttons are the always-usable control surface; the 3D table is also tappable |
-| Dependencies | None at runtime. Dev: the StarHermit runtime 1.55.0 (`check`, `--render-check`, `package --web`, `css`), TypeScript 5.9, `playwright-core` for the browser check |
+| Dependencies | None at runtime. Dev: the StarHermit runtime 1.58.0 (`check`, `--render-check`, `package --web`, `css`), TypeScript 5.9, `playwright-core` for the browser check |
 
 ### File map
 
 | Path | Role |
 |---|---|
-| `starhermit.txt` | Manifest: name, description, owner, `server=score-script.js`, cover, `launch=index.html`, `engine.api=1`, `engine.entry=native/main.ts`, `engine.version=1.55.0`, `engine.minor=55`, capabilities `platform,storage,clipboard`, `control.*` keys and `engine.gamepad.*` buttons for the 14 actions |
+| `starhermit.txt` | Manifest: name, description, owner, `server=score-script.js`, cover, `launch=index.html`, `engine.api=1`, `engine.entry=native/main.ts`, `engine.version=1.58.0`, `engine.minor=58`, capabilities `platform,storage,clipboard`, `control.*` keys and `engine.gamepad.*` buttons for the 14 actions |
 | `index.html`, `starhermit-files.json` | The engine's web loader and the package's file index, written by `npm run package` (never edited by hand) |
 | `native/main.ts` | Entry: navigation, match start / pause / leave / continue, selection and the command pipeline, the AI timers and match clock on the fixed steps, outcomes, toasts, captions, leaderboard posting, matchmaking, input routing (actions, pointer and touch picking), lifecycle |
 | `native/screens.ts` | Every screen, the game HUD (status bar, rails, tutorial banner, chain strip, hand tray), overlays, toasts, captions, drawn glyphs and dominoes |
@@ -38,7 +38,7 @@ felt, go out first or hold the fewest pips when the table locks, and race an opp
 | `js/session.js` | `Session`: one match; commands, AI scheduling (on the client's timers), clock (`advanceClock`), undo, hints, lesson step engine, replay envelope, progression, achievements |
 | `js/progress.js` | Save document (`normalize`, `mergeDocs`, `fromBrowserSave`), the game's settings and their checks, achievements, the device's local board |
 | `assets/strings.json` | Translation tables (the engine's `strings`; account lines are its `starhermit.*` keys) |
-| `score-script.js` | StarHermit platform script: range-checks a finished match score and posts it to the `high-score` leaderboard |
+| `score-script.js` | StarHermit platform script that range-checks finished scores for Draw, Block, and All Fives |
 | `server.js` | Authoritative hosted-play Game Script (tested in Node; not packaged, not the deployed script) |
 | `sfx/` | 39 Opus clips; `manifest.txt` (canonical binding), `manifest.json` (generator input), `manifest.md` (generated) |
 | `assets/` | `key-art.webp` (title backdrop), `results-win.webp`, `results-over.webp`, `ui-style.json` |
@@ -131,10 +131,10 @@ within the stage's `par.rounds`; +1 if the player made zero invalid actions. Max
 |---|---|---|---|---|
 | Learn | "Learn to Play" → lesson card | 6 authored positions (`content.js TUTORIALS`), `targetScore 0`, scripted guide seat; only the expected action type is accepted (`_tutorialAllows`) | No | Undo yes, hints yes |
 | Journey | "Journey" → stage list | 40 stages `j1`-`j40`: 2-4 seats, easy→hard AI, targets 30→150, `drawRule` and `maxRounds` twists, mastery stages at 8/16/24/32/40. A stage unlocks when the previous one has ≥1 star | Local board + host submit | Undo yes, hints yes |
-| Daily | "Daily Table" (badge "done" after playing) | `dailyForDate(hostTime)`: `seed 'daily:YYYY-MM-DD'`, one of 7 rulesets by `epochDay % 7` (2-4 seats, 50-100 target, all draw rules). First result of the day is the recorded one | Yes | Neither |
-| Practice | "Practice" → form | 2-4 seats, easy/medium/hard, target 50/100/150, draw rule; seed `practice:p<timestamp>` | No | Undo yes, hints yes |
-| Challenge | "Challenges" → 8 cards | Speed Roast (240 s), Frugal Fingers (`moveLimit 22`), Dry Counter (`none`), Outnumbered (3 hard), One Sip (`one`), Bottomless Cup (150, 16 rounds), Blitz Table (4 rounds, best score), Minimalist (5 rounds) | Yes | Neither |
-| Pass & Play / Hosted Play | Same button, relabelled by host presence | Offline: two human seats, `seed 'hotseat:<timestamp>'`, control and the visible hand follow the turn. Hosted: "Create private invitation" and "Find public match" post to the host API | No (offline) | Undo yes offline |
+| Daily | "Daily Table" (badge "done" after playing) | One deal per UTC date. From December 4, 2026, two tables in each seven-day rotation use All Fives. The first eligible result of the day is recorded | Yes | Neither |
+| Practice | "Practice" → form | 2–4 seats, difficulty, target, and ruleset. Four seats can play as opposing partnerships | No | Undo yes, hints yes |
+| Challenge | "Challenges" → 10 cards | Speed Roast, Frugal Fingers, Dry Counter, Outnumbered, One Sip, Bottomless Cup, Blitz Table, Minimalist, Fives Table, Partners Table | Yes | Neither |
+| Pass & Play / Hosted Play | Same button, relabelled by host presence | Offline: two human seats or four in All Fives partnerships. Control and the visible hand follow the turn. Hosted: "Create private invitation" and "Find public match" post to the host API | No (offline) | Undo yes offline |
 | Continue Match | Shown when a snapshot exists | Restores mode, content, config, state and elapsed time (`_continueSaved`) | As original | As original |
 
 **Difficulty curve.** Stages 1-7 introduce one idea each (`tutorialFlags`: matching, ends, drawing, doubles, pips,
@@ -227,9 +227,11 @@ procedurally in both DOM (3x3 grid) and canvas textures (128x256 per face, cache
 system stack `"Avenir Next", "Segoe UI", system-ui`; the title scales `clamp(2rem, 6vw, 3.4rem)`; rail titles are
 uppercase 0.8 rem with 0.1 em tracking.
 
-**Scene constants** (`native/render.ts`): perspective fov 38 (54 in portrait), camera `[0,26,30]` looking at `[0,0,-2]`,
-intro swoop from `[0,40,52]` over 1.4 s cubic ease; table 72 units, felt 56x44; tile 2x4x0.85 with 0.35 gap; chain
-rows of 30 units advancing 5.2 per row in a serpentine. ACES filmic tone mapping, exposure 1.05 (Midnight 1.55, Mono
+**Scene constants** (`native/render.ts`): perspective fov 36 (54 in portrait), camera `[0,24.5,22]` looking at `[0,0,0.8]`
+(top-down `[0,46,1.8]`), intro swoop from `[0,38,42]` over 0.85 s cubic ease; table 72 units, felt 56x44; tile 2x4x0.85
+with 0.24 gap; anchor-based two-arm S-curve chain (arm limit 15 units, bend gap 0.68, regular tiles end-to-end with
+oriented matching pips, doubles centered crosswise, open-end labels beside settled ends, pulsing boneyard ring when
+drawing is required, last-played tile highlighted). ACES filmic tone mapping, exposure 1.05 (Midnight 1.55, Mono
 1.2), fog from 70 to 160 in the theme fog colour. Post-processing and effects follow the graphics level below.
 
 **Graphics.** A warm key light with soft shadows fitted to the play area, a hemisphere fill and a café pendant
@@ -240,9 +242,11 @@ window; the cup has a crema ring and soft steam. The browser build's bump maps (
 normal maps computed from the same height canvases. Detailed levels add the RoomEnvironment reflections (PMREM,
 intensity 0.3, the felt 0.08), clearcoat glaze and the window-light shimmer; post effects are the renderer's
 (`renderer.ao`, `bloom` with the legal-end markers and selection ring boosted ×3.2 past the threshold, `grade` with the
-same S-curve, saturation, split toning and vignette, `antialias`). The graphics level is the runtime's (Options →
-Graphics: Auto from the hardware level, the level, render scale, frame-rate limit and readout). The engine-owned
-effects are the level's own (`levelSettings()`, the table every StarHermit game reads; the row below is each tier's
+same S-curve, saturation, split toning and vignette, `antialias`). Options → Graphics offers Auto and Custom. Auto
+adapts resolution using measured GPU timings where available and holds its scale through hitches a lower resolution
+cannot fix. In Custom, the runtime can limit shadows,
+anti-aliasing, ambient occlusion, bloom and color grading requested by the scene. The engine's base level supplies
+the effect defaults (`levelSettings()`, the table every StarHermit game reads; the row below is each tier's
 anchor level: quantum, molecular, terrestrial, galactic); `native/quality.ts` maps the level's tier to the browser
 build's art presets:
 
@@ -251,8 +255,8 @@ build's art presets:
 | Shadows / AO / bloom / grade / AA (the level's) | off / off / off / off / off | 1024 / off / ½ / on / FXAA | 2048 / ½ res, 8 samples / ½ / on / SMAA | 4096 / full res, 16 samples / full / on / MSAA |
 | Reflections, detail, shimmer | off | on | on | on |
 | Materials (table, felt, band, wall, cup, tiles) | Lambert | Standard | Physical (clearcoat glaze) | Physical |
-| Tile-face texture | 128×256 | 256×512 | 256×512 | 512×1024 |
-| Tile corner curve / bevel segments | 3 / 1 | 6 / 2 | 8 / 3 | 12 / 4 |
+| Tile-face texture | 256×512 | 256×512 | 256×512 | 512×1024 |
+| Tile corner curve / bevel segments | 5 / 1 | 6 / 2 | 8 / 3 | 12 / 4 |
 | Steam points (× the level's particle budget over the anchor's, ≤ 4×; cap 24 low tiers, 480 high) | 16 | 24 | 120 | 200 |
 
 The 3D table draws only in a match (`renderer.camera` is cleared on the menus, which sit on their radial-gradient
@@ -359,7 +363,7 @@ reports and the account dialog; the game uses `starhermit:platform` and `starher
 | Settings | Yes | The game's own settings (theme, numbers on tiles, colour-vision palette, left-handed, hold to confirm, timing assistance, haptics, hints, undo) are `settings` keys synced with the account; the browser build's per-player keys are migrated then removed |
 | Controls | Yes | 14 actions in `starhermit.txt` (`control.*`, `engine.gamepad.*`), rebound in Options |
 | Invite link | Yes | Signed in: **Invite a friend** on the title and Hosted Play copies `inviteLink()` to the clipboard |
-| Leaderboards | Yes | `high-score`: signed in, every finished ranked match (Journey, Daily, Challenge) posts its score through `score-script.js` (`leaderboards.submitScore`); the results show posting / rank. Profile → Global / Daily reads the board's top 20 (guests too, once the board id is known) |
+| Leaderboards | Yes | Ranked results post to `draw-score`, `block-score`, or `all-fives-score`. Profile shows the selected ruleset's statistics and its device or global board. Daily filters to the current deal |
 | Matchmaking | Lobby only | "Find public match" joins the game's queues, polls the ticket every 3 s and cancels it on a match, saying hosted tables need the realtime play update |
 | Server time | Yes | `serverNow()` dates the daily table (device UTC date offline) |
 | Achievements | Local | Seven keys in the save document |
@@ -441,9 +445,9 @@ The string tables include complete regional variants for `fr-BE`, `de-BE`, `en-S
 
 <!-- regional-localization:end -->
 
-## Engine 1.55.0
+## Engine 1.58.0
 
-Browser play uses the StarHermit 1.55.0 web runtime on WebGPU, or WebGL 2 where WebGPU is missing. Automatic ray-traced shadows are enabled on supported Vulkan devices, with mapped-shadow fallbacks elsewhere. Packaging creates block-compressed runtime textures and compressed glTF copies, retaining original image fallbacks.
+Browser play uses the StarHermit 1.58.0 web runtime on WebGPU, or WebGL 2 where WebGPU is missing. Automatic ray-traced shadows are enabled on supported Vulkan devices, with mapped-shadow fallbacks elsewhere. Packaging creates block-compressed runtime textures and compressed glTF copies, retaining original image fallbacks.
 
 The help screen replays through retained native UI while its contents, options, layout and key bindings are unchanged.
 
@@ -453,4 +457,4 @@ Higher graphics tiers use native per-object motion blur for moving pieces and ef
 
 On engine 1.53.0 and later, browser play through WebGL 2 compiles a frame's shader programs together and holds that frame until they are linked, blends skinned meshes in one pass, reuses the window pass's depth, and uses a hardware WebGL 2 context when WebGPU's adapter is software.
 
-On engine 1.55.0 (host API minor 55), slow devices get the engine's resolution and quality budget at the lowest graphics levels.
+Slow devices get the engine's resolution and quality budget at the lowest graphics levels.

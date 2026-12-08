@@ -140,6 +140,11 @@
     _finishByTimeout() {
       // Speed challenge: time ran out — match ends immediately, highest score wins.
       const st = this.state;
+      if (st.ruleset.partnership) {
+        R.finishMatch(st, 'time-expired');
+        this._handleMatchOver();
+        return;
+      }
       st.phase = 'match-over';
       const ranking = R.rankPlayers(st);
       st.terminal = {
@@ -205,6 +210,7 @@
       const ev = res.event;
       this._replay.commands.push({ tick: this.state.tick, player: ev.player, cmd: { type: cmd.type, tileId: cmd.tileId, end: cmd.end } });
       this._replay.hashes.push({ tick: this.state.tick, hash: R.stateHash(this.state) });
+      if (ev.fivesScore && this.onEvent) this.onEvent('fives-score', ev.fivesScore);
       if (this.audio) {
         if (ev.type === 'play') this.audio.place();
         else if (ev.type === 'draw') this.audio.draw();
@@ -261,6 +267,11 @@
         this._runOneAI(fast);
         return;
       }
+      if (!fast && res.event.fivesScore && this.onEvent) this.onEvent('fives-score', res.event.fivesScore);
+      if (!fast && this.onEvent) {
+        const t = move.type === 'play' && typeof move.tileId === 'number' ? R.tileOf(this.state, move.tileId) : null;
+        this.onEvent('ai-action', { player: p, name: pl.name, type: move.type, tile: t ? [t.a, t.b] : null });
+      }
       if (this.audio && !fast) {
         const ev = res.event;
         if (ev.type === 'play') this.audio.place();
@@ -313,7 +324,7 @@
       const me = this._humanIndex();
       if (this.store) {
         this.store.progress.stats.rounds += 1;
-        if (rr.reason === 'domino' && rr.winners.includes(me)) this.store.progress.stats.dominos += 1;
+        if (rr.reason === 'domino' && rr.breakdown.some(award => award.player === me)) this.store.progress.stats.dominos += 1;
         this.store.saveNow();
       }
       P.telemetry.event('round-end', { reason: rr.reason, points: rr.breakdown.map(b => b.points) });
@@ -345,7 +356,12 @@
       this._stopClock();
       const st = this.state;
       const me = this._humanIndex();
-      const won = st.terminal.winner === me;
+      const team = R.teamForSeat(st, me);
+      const won = team === null ? st.terminal.winner === me : !st.terminal.tied && st.terminal.winningTeam === team;
+      const score = team === null ? st.players[me]?.score || 0 : st.terminal.teamScores[team];
+      const dateKey = this.mode === 'daily' && this.content?.dateKey;
+      const dailyReplay = dateKey && this.store?.progress.daily[dateKey];
+      const submitScore = (this.mode === 'daily' && !dailyReplay) || this.mode === 'challenge' || this.mode === 'journey';
       this._replay.terminal = st.terminal;
 
       // progression + achievements
@@ -355,6 +371,15 @@
         stats.matches += 1;
         if (won) { stats.wins += 1; stats.streak += 1; stats.bestStreak = Math.max(stats.bestStreak, stats.streak); }
         else stats.streak = 0;
+        // Pass-and-play rotates the visible human seat during a match. The
+        // device profile always tracks its first human seat.
+        if (this.mode !== 'tutorial' && me >= 0) {
+          const seat = this.hotseat ? st.players.findIndex(player => player.kind === 'human') : me;
+          const seatTeam = R.teamForSeat(st, seat);
+          const seatWon = !st.terminal.tied && (seatTeam === null ? st.terminal.winner === seat : st.terminal.winningTeam === seatTeam);
+          const seatScore = seatTeam === null ? st.players[seat].score : st.terminal.teamScores[seatTeam];
+          P.recordRulesetMatch(this.store.progress, st.ruleset, seatWon, seatScore);
+        }
         const u1 = won ? P.unlock(this.store, 'first_win') : null;
         if (u1) unlocked.push(u1);
         if (stats.streak >= 5) { const u = P.unlock(this.store, 'streak_5'); if (u) unlocked.push(u); }
@@ -376,20 +401,17 @@
           const allWon = C.JOURNEY.every(s => (this.store.progress.journey[s.id] || {}).stars > 0);
           if (allWon) { const u = P.unlock(this.store, 'journey_complete'); if (u) unlocked.push(u); }
         }
-        if (this.mode === 'daily' && this.content) {
-          const key = this.content.dateKey;
-          if (!this.store.progress.daily[key]) {
-            this.store.progress.daily[key] = { won, score: st.players[me].score };
-            const total = Object.keys(this.store.progress.daily).length;
-            if (total >= 7) { const u = P.unlock(this.store, 'daily_7'); if (u) unlocked.push(u); }
-          }
+        if (dateKey && !dailyReplay) {
+          this.store.progress.daily[dateKey] = { won, score };
+          const total = Object.keys(this.store.progress.daily).length;
+          if (total >= 7) { const u = P.unlock(this.store, 'daily_7'); if (u) unlocked.push(u); }
         }
         this.store.saveNow();
       }
 
       // score submission: ruleset/content version/seed/assists/duration
       const entry = {
-        score: st.players[me] ? st.players[me].score : 0,
+        score,
         won,
         ruleset: st.ruleset, contentVersion: C.CONTENT_VERSION,
         seed: this._replay.seed, mode: this.mode,
@@ -397,7 +419,7 @@
         durationMs: this._elapsedMs,
         ticks: st.tick,
       };
-      if (this.mode === 'daily' || this.mode === 'challenge' || this.mode === 'journey') {
+      if (submitScore) {
         // Personal bests stay on the local board and in the cloud-saved doc;
         // when signed in the UI also posts the score to the platform board
         // through score-script.js (ui._postToLeaderboard).
@@ -411,13 +433,17 @@
           terminal: st.terminal, won, me,
           roundResult: st.roundResult,
           players: st.players,
-          entry, unlocked,
+          entry, unlocked, submitScore,
           stars: this.mode === 'journey' && won ? this._starsFor(st, me) : 0,
           replay: this._replay,
           elapsedMs: this._elapsedMs,
         });
       }
-      this._announce(won ? tr('Match won!') : tr('Match over. {name} wins.', { name: pn(st.players[st.terminal.winner].name) }));
+      if (team !== null) {
+        this._announce(st.terminal.tied ? tr('Match tied.') : tr('Team {n} wins.', { n: st.terminal.winningTeam + 1 }));
+      } else {
+        this._announce(won ? tr('Match won!') : tr('Match over. {name} wins.', { name: pn(st.players[st.terminal.winner].name) }));
+      }
     }
 
     _starsFor(st, me) {
@@ -474,16 +500,36 @@
       if (!this.options.hints || !this.state || this._finished) return null;
       const me = this._humanIndex();
       if (this.state.turn !== me || this.state.phase !== 'active') return null;
-      const move = AI.chooseMove(this.state, me, 'hard', null);
+      const st = this.state;
+      let move = null;
+      let fivesPoints = 0;
+      if (st.ruleset.scoring === 'all-fives') {
+        for (const candidate of R.legalActions(st, me)) {
+          if (candidate.type !== 'play') continue;
+          const points = R.previewPlayScore(st, candidate.tileId, candidate.end);
+          if (points > fivesPoints) { move = candidate; fivesPoints = points; }
+        }
+      }
+      move = move ? { ...move, fivesPoints } : AI.chooseMove(st, me, 'hard', null);
       if (!move) return null;
       if (this.audio) this.audio.hint();
       let text;
       if (move.type === 'play') {
         const t = R.tileOf(this.state, move.tileId);
-        text = !this.state.chain.length ? tr('Try {tile} on the table.', { tile: t.a + '|' + t.b })
-          : tr(move.end === 'left' ? 'Try {tile} on the left end.' : 'Try {tile} on the right end.', { tile: t.a + '|' + t.b });
+        const tile = t.a + '|' + t.b;
+        if (fivesPoints) {
+          const params = { tile, points: fivesPoints };
+          if (!st.chain.length) text = tr('Try {tile} on the table for {points} points.', params);
+          else if (move.end === 'left') text = tr('Try {tile} on the left end for {points} points.', params);
+          else text = tr('Try {tile} on the right end for {points} points.', params);
+        } else {
+          text = !st.chain.length ? tr('Try {tile} on the table.', { tile })
+            : tr(move.end === 'left' ? 'Try {tile} on the left end.' : 'Try {tile} on the right end.', { tile });
+        }
       } else text = tr(move.type === 'draw' ? 'Draw from the boneyard.' : 'Pass.');
-      this._announce(tr('Hint: {text}', { text }));
+      const hintText = tr('Hint: {text}', { text });
+      this._announce(hintText);
+      move = { ...move, hintText };
       if (this.onEvent) this.onEvent('hint', move);
       return move;
     }
@@ -582,8 +628,12 @@
         [{ x: -20, z: -4, rotY: Math.PI / 2 }, { x: 20, z: -4, rotY: -Math.PI / 2 }],
         [{ x: -20, z: -4, rotY: Math.PI / 2 }, { x: 0, z: -20, rotY: Math.PI }, { x: 20, z: -4, rotY: -Math.PI / 2 }],
       ];
-      const opponents = st.players.map((p, i) => ({ p, i })).filter(x => x.i !== me)
-        .map(x => ({ name: x.p.name, count: st.hands[x.i].length, score: x.p.score, isTurn: st.turn === x.i, kind: x.p.kind }));
+      const seats = st.ruleset.partnership ? [1, 2, 3].map(offset => (me + offset) % 4)
+        : st.players.map((_, i) => i).filter(i => i !== me);
+      const opponents = seats.map(i => {
+        const p = st.players[i];
+        return { name: p.name, count: st.hands[i].length, score: p.score, isTurn: st.turn === i, kind: p.kind };
+      });
       const oppPos = opponentSlots[Math.max(0, opponents.length - 1)];
 
       const myTurn = st.phase === 'active' && st.turn === me;
@@ -602,6 +652,7 @@
       return {
         chain: st.chain.map(c => ({ id: c.id, a: set[c.id].a, b: set[c.id].b, double: set[c.id].double, left: c.left, right: c.right })),
         leftEnd: st.leftEnd, rightEnd: st.rightEnd,
+        ...(st.ruleset.scoring === 'all-fives' ? { endTotal: R.openEndTotal(st) } : {}),
         boneyardCount: st.boneyard.length,
         myHand, tileFaces,
         opponents, opponentPositions: oppPos,

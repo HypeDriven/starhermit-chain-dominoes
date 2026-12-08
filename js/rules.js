@@ -87,6 +87,9 @@
   // players: [{ id, name, kind:'human'|'ai', difficulty? }]
   function createMatch(cfg) {
     const ruleset = normalizeRuleset(cfg.ruleset);
+    if (ruleset.partnership && cfg.players.length !== 4) {
+      throw new RangeError('Partnership requires four players');
+    }
     const players = cfg.players.map((p, i) => ({
       id: p.id || ('p' + i),
       name: p.name || ('Player ' + (i + 1)),
@@ -280,6 +283,44 @@
     return state.hands[p].reduce((s, id) => s + tileOf(state, id).pips, 0);
   }
 
+  function orientTile(state, tile, end) {
+    if (!state.chain.length) return { id: tile.id, left: tile.a, right: tile.b };
+    const matching = end === 'left' ? state.leftEnd : state.rightEnd;
+    const outward = tile.a === matching ? tile.b : tile.a;
+    return end === 'left'
+      ? { id: tile.id, left: outward, right: matching }
+      : { id: tile.id, left: matching, right: outward };
+  }
+
+  // A crosswise double leaves both of its faces open at its end.
+  function endPips(tile, end) {
+    return tile.left === tile.right ? tile.left + tile.right : tile[end];
+  }
+
+  function openEndTotal(state) {
+    const chain = state.chain;
+    if (!chain.length) return 0;
+    const first = chain[0];
+    // A lone tile already has two exposed faces, including a lone double.
+    if (chain.length === 1) return first.left + first.right;
+    return endPips(first, 'left') + endPips(chain[chain.length - 1], 'right');
+  }
+
+  function fivesPoints(total) {
+    return total > 0 && total % 5 === 0 ? total : 0;
+  }
+
+  function previewPlayScore(state, tileId, end) {
+    if (state.ruleset.scoring !== 'all-fives') return 0;
+    const tile = tileOf(state, tileId);
+    if (!tile || !playableEnds(state, tileId).includes(end)) return 0;
+    const placed = orientTile(state, tile, end);
+    if (!state.chain.length) return fivesPoints(placed.left + placed.right);
+    const first = end === 'left' ? placed : state.chain[0];
+    const last = end === 'right' ? placed : state.chain[state.chain.length - 1];
+    return fivesPoints(endPips(first, 'left') + endPips(last, 'right'));
+  }
+
   function applyCommand(state, playerIndex, cmd) {
     const reason = invalidReason(state, playerIndex, cmd);
     if (reason) {
@@ -302,24 +343,25 @@
     state.hands[p].splice(state.hands[p].indexOf(cmd.tileId), 1);
     state.players[p].plays += 1;
     state.passesInRow = 0;
-    let placed;
-    if (state.chain.length === 0) {
-      placed = { id: t.id, left: t.a, right: t.b };
-      state.chain.push(placed);
-    } else if (cmd.end === 'left') {
-      // match state.leftEnd with one face; other face becomes new left end
-      const outward = (t.a === state.leftEnd) ? t.b : t.a;
-      placed = { id: t.id, left: outward, right: state.leftEnd };
-      state.chain.unshift(placed);
-    } else {
-      const outward = (t.a === state.rightEnd) ? t.b : t.a;
-      placed = { id: t.id, left: state.rightEnd, right: outward };
-      state.chain.push(placed);
-    }
+    const placed = orientTile(state, t, cmd.end);
+    if (cmd.end === 'left') state.chain.unshift(placed);
+    else state.chain.push(placed);
     state.leftEnd = state.chain[0].left;
     state.rightEnd = state.chain[state.chain.length - 1].right;
     const event = { type: 'play', player: p, tileId: t.id, end: cmd.end, leftEnd: state.leftEnd, rightEnd: state.rightEnd, chainLength: state.chain.length };
+    if (state.ruleset.scoring === 'all-fives') {
+      const endTotal = openEndTotal(state);
+      const points = fivesPoints(endTotal);
+      if (points) {
+        state.players[p].score += points;
+        event.fivesScore = { player: p, points, endTotal };
+      }
+    }
     if (state.hands[p].length === 0) { endRound(state, 'domino', p); event.roundOver = true; }
+    else if (event.fivesScore && scoreTargetReached(state)) {
+      finishMatch(state, 'target-reached');
+      event.roundOver = true;
+    }
     else advanceTurn(state);
     return event;
   }
@@ -368,8 +410,49 @@
   }
 
   /* -------------------------------------------------------------- Scoring */
+  function teamForSeat(state, seat) {
+    return state.ruleset.partnership && Number.isInteger(seat) && seat >= 0 && seat < 4 ? seat % 2 : null;
+  }
+
+  function combineTeamValues(values) {
+    return [values[0] + values[2], values[1] + values[3]];
+  }
+
+  function teamScores(state) {
+    return state.ruleset.partnership ? combineTeamValues(state.players.map(player => player.score)) : null;
+  }
+
+  function scoreTargetReached(state) {
+    const target = state.ruleset.targetScore;
+    return target > 0 && (teamScores(state) || state.players.map(player => player.score)).some(score => score >= target);
+  }
+
+  function scoreTeamRound(state, reason, dominoWinner, pipTotals) {
+    const teamPips = combineTeamValues(pipTotals);
+    const winningTeams = reason === 'domino' ? [teamForSeat(state, dominoWinner)]
+      : teamPips[0] === teamPips[1] ? [0, 1] : [teamPips[0] < teamPips[1] ? 0 : 1];
+    const winners = state.players.map((_, seat) => seat).filter(seat => winningTeams.includes(teamForSeat(state, seat)));
+    // Allocate the award once. Seat scores are contributions and the public
+    // team total combines both partners' contributions, including live fives.
+    const breakdown = winningTeams.map(team => ({
+      player: reason === 'domino' ? dominoWinner : team,
+      team,
+      fromOpponents: teamPips[1 - team],
+      ownRemainder: teamPips[team],
+      points: Math.max(0, teamPips[1 - team] - teamPips[team]),
+    }));
+    return { teamPips, winningTeams, winners, breakdown };
+  }
+
   function endRound(state, reason, dominoWinner) {
     const pipTotals = state.players.map((_, p) => handPips(state, p));
+    if (state.ruleset.partnership) {
+      const result = scoreTeamRound(state, reason, dominoWinner, pipTotals);
+      result.breakdown.forEach(award => { state.players[award.player].score += award.points; });
+      state.roundResult = { reason, pipTotals, ...result, round: state.round };
+      finishOrContinueRound(state);
+      return;
+    }
     let winners;
     if (reason === 'domino') {
       winners = [dominoWinner];
@@ -391,8 +474,11 @@
       round: state.round,
     };
 
-    const target = state.ruleset.targetScore;
-    const someoneReached = target > 0 && state.players.some(pl => pl.score >= target);
+    finishOrContinueRound(state);
+  }
+
+  function finishOrContinueRound(state) {
+    const someoneReached = scoreTargetReached(state);
     const exhausted = state.round >= state.ruleset.maxRounds;
     const allExhausted = state.ruleset.moveLimit > 0 && state.players.every((pl, p) =>
       pl.plays >= state.ruleset.moveLimit || state.hands[p].length === 0);
@@ -406,6 +492,16 @@
   // Tie-break order: objective (score) desc, fewer invalid actions, lower tick
   // count (authoritative elapsed), then stable player id.
   function rankPlayers(state) {
+    if (state.ruleset.partnership) {
+      const scores = teamScores(state);
+      const invalid = combineTeamValues(state.players.map(player => player.invalidActions));
+      const ticks = combineTeamValues(state.players.map(player => player.plays + player.draws + player.passes));
+      const teams = [0, 1].sort((a, b) =>
+        (scores[b] - scores[a]) || (invalid[a] - invalid[b]) || (ticks[a] - ticks[b]) || (a - b));
+      return teams.flatMap(team => [team, team + 2].map(player => ({
+        player, team, score: scores[team], invalid: invalid[team], ticks: ticks[team], id: state.players[player].id,
+      })));
+    }
     return state.players.map((pl, p) => ({
       player: p, score: pl.score, invalid: pl.invalidActions,
       ticks: pl.plays + pl.draws + pl.passes, id: pl.id,
@@ -418,17 +514,22 @@
 
   function finishMatch(state, reason) {
     const ranking = rankPlayers(state);
+    const next = ranking[state.ruleset.partnership ? 2 : 1];
     state.phase = 'match-over';
     state.terminal = {
       reason,
       ranking,
       winner: ranking[0].player,
-      tied: ranking.length > 1 && ranking[0].score === ranking[1].score &&
-            ranking[0].invalid === ranking[1].invalid && ranking[0].ticks === ranking[1].ticks,
+      tied: !!next && ranking[0].score === next.score &&
+            ranking[0].invalid === next.invalid && ranking[0].ticks === next.ticks,
       scores: state.players.map(pl => pl.score),
       rounds: state.round,
       ticks: state.tick,
     };
+    if (state.ruleset.partnership) {
+      state.terminal.winningTeam = ranking[0].team;
+      state.terminal.teamScores = teamScores(state);
+    }
   }
 
   // Next round of the same match (only valid at 'round-over').
@@ -477,7 +578,7 @@
     tileSet, tileOf, normalizeRuleset,
     createMatch, createCustomState, nextRound,
     legalActions, invalidReason, isLegal, applyCommand,
-    playableEnds, handPips, rankPlayers,
+    playableEnds, handPips, rankPlayers, teamForSeat, teamScores, finishMatch, openEndTotal, previewPlayScore,
     serialize, deserialize, stateHash, stableStringify, replay,
   };
 });

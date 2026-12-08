@@ -220,7 +220,7 @@
   function stageToConfig(stage, playerName) {
     const players = [{ id: 'you', name: playerName || 'You', kind: 'human' }];
     for (let i = 1; i < stage.players; i++) {
-      players.push({ id: 'ai' + i, name: AI_NAMES[(stage.number + i * 3) % AI_NAMES.length], kind: 'ai', difficulty: stage.ai[i - 1] || 'medium' });
+      players.push({ id: 'ai' + i, name: AI_NAMES[(stage.number - 1 + (i - 1) * 3) % AI_NAMES.length], kind: 'ai', difficulty: stage.ai[i - 1] || 'medium' });
     }
     return {
       seed: stage.seed,
@@ -252,6 +252,12 @@
       goal: 'Four players, 4 rounds max — highest score takes it.', players: 4, ai: ['hard', 'medium', 'hard'], ruleset: { targetScore: 0, maxRounds: 4 } },
     { id: 'c-minimalist', version: 1, kind: 'challenge', name: 'Minimalist', seed: 'chal-min', theme: 'mono-ink',
       goal: 'Reach 50 in 5 rounds or fewer.', players: 2, ai: ['hard'], ruleset: { targetScore: 50, maxRounds: 5 } },
+    { id: 'c-fives', version: 1, kind: 'challenge', name: 'Fives Table', seed: 'chal-fives', theme: 'sage-garden',
+      goal: 'Score as you play when the open ends add to a multiple of five. First to 50 wins.',
+      players: 2, ai: ['medium'], ruleset: { targetScore: 50, scoring: 'all-fives' } },
+    { id: 'c-partners', version: 1, kind: 'challenge', name: 'Partners Table', seed: 'chal-partners', theme: 'terracotta-sun',
+      goal: 'Play with the partner across the table. Your pair shares a target of 75 points.',
+      players: 4, ai: ['medium', 'medium', 'medium'], ruleset: { targetScore: 75, partnership: true, scoring: 'all-fives' } },
   ];
 
   function challengeToConfig(ch, playerName) {
@@ -272,19 +278,29 @@
     { targetScore: 100, drawRule: 'until-playable', players: 4, ai: ['medium', 'medium', 'hard'], theme: 'sage-garden' },
     { targetScore: 50, drawRule: 'none', players: 2, ai: ['hard'], theme: 'midnight-espresso' },
   ];
+  // Preserve published UTC tables. New rotation first takes effect at midnight.
+  const FIVES_ROTATION_START = Date.UTC(2026, 11, 4) / 86400000;
+  const DAILY_FIVES = {
+    0: { targetScore: 60, drawRule: 'until-playable', players: 2, ai: ['medium'], theme: 'sage-garden', scoring: 'all-fives' },
+    3: { targetScore: 80, drawRule: 'one', players: 3, ai: ['medium', 'hard'], theme: 'terracotta-sun', scoring: 'all-fives' },
+  };
 
   function dailyForDate(date) {
     const d = date || new Date();
     const y = d.getUTCFullYear(), m = d.getUTCMonth(), day = d.getUTCDate();
     const key = y + '-' + String(m + 1).padStart(2, '0') + '-' + String(day).padStart(2, '0');
     const epochDay = Math.floor(Date.UTC(y, m, day) / 86400000);
-    const template = DAILY_RULESETS[((epochDay % 7) + 7) % 7];
+    const rotation = epochDay - FIVES_ROTATION_START;
+    const template = (rotation >= 0 && DAILY_FIVES[rotation % 7]) || DAILY_RULESETS[((epochDay % 7) + 7) % 7];
+    const ruleset = { targetScore: template.targetScore, drawRule: template.drawRule };
+    if (template.scoring) ruleset.scoring = template.scoring;
     return {
       id: 'daily-' + key, version: CONTENT_VERSION, kind: 'daily', dateKey: key,
       name: 'Daily Table — ' + key, seed: 'daily:' + key, theme: template.theme,
       players: template.players, ai: template.ai.slice(),
-      ruleset: { targetScore: template.targetScore, drawRule: template.drawRule },
+      ruleset,
       goal: 'Today\'s shared table: first to ' + template.targetScore +
+        (template.scoring ? ' in All Fives' : '') +
         (template.drawRule === 'none' ? ', boneyard closed' : template.drawRule === 'one' ? ', one draw per turn' : '') + '.',
     };
   }
@@ -302,13 +318,16 @@
     const players = [{ id: 'you', name: playerName || 'You', kind: 'human' }];
     for (let i = 1; i < n; i++)
       players.push({ id: 'ai' + i, name: AI_NAMES[(i + 2) % AI_NAMES.length], kind: 'ai', difficulty: opts.difficulty || 'medium' });
+    const ruleset = {
+      targetScore: opts.targetScore || 100,
+      drawRule: opts.drawRule || 'until-playable',
+      maxRounds: opts.maxRounds || 12,
+    };
+    if (opts.scoring === 'all-fives') ruleset.scoring = opts.scoring;
+    if (opts.partnership && n === 4) ruleset.partnership = true;
     return {
       seed: 'practice:' + (opts.seed || ('p' + Date.now())),
-      ruleset: {
-        targetScore: opts.targetScore || 100,
-        drawRule: opts.drawRule || 'until-playable',
-        maxRounds: opts.maxRounds || 12,
-      },
+      ruleset,
       players,
     };
   }
@@ -371,7 +390,8 @@
   function dailyNameText(daily, tr) { return tr('Daily Table — {date}', { date: daily.dateKey }); }
   function dailyGoalText(daily, tr) {
     const r = daily.ruleset || {};
-    const key = r.drawRule === 'none' ? 'Today\'s shared table: first to {n}, boneyard closed.'
+    const key = r.scoring === 'all-fives' ? (r.drawRule === 'one' ? 'Today\'s shared table: first to {n} in All Fives, one draw per turn.' : 'Today\'s shared table: first to {n} in All Fives.')
+      : r.drawRule === 'none' ? 'Today\'s shared table: first to {n}, boneyard closed.'
       : r.drawRule === 'one' ? 'Today\'s shared table: first to {n}, one draw per turn.'
       : 'Today\'s shared table: first to {n}.';
     return tr(key, { n: r.targetScore });

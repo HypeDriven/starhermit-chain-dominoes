@@ -9,9 +9,8 @@
 // against the tier's anchor level (quantum, molecular, terrestrial,
 // galactic), at most 4×. The runtime owns what the old Graphics panel did
 // besides: Auto and the level choice, render scale and the pixel-ratio cap,
-// adaptive resolution and the frame-rate limit and readout. The
-// per-category overrides of the old panel are not offered (the runtime's
-// Options choose a level).
+// adaptive resolution and the frame-rate limit and readout. Its Custom settings
+// limit the effects the scene requests.
 import { levelSettings, type GraphicsLevel, type LevelSettings, type QualityTier } from "starhermit:engine";
 import type { AntialiasMode } from "starhermit:scene";
 
@@ -54,7 +53,7 @@ const TABLE: Record<Preset, Art> = {
   ultra: { reflections: true, detailed: true, ambience: true },
 };
 const BUDGETS: Record<Preset, Budget> = {
-  low: { material: "lambert", faceTexture: 128, tileCurve: 3, tileBevel: 1, steam: 16 },
+  low: { material: "lambert", faceTexture: 256, tileCurve: 5, tileBevel: 1, steam: 16 },
   balanced: { material: "standard", faceTexture: 256, tileCurve: 6, tileBevel: 2, steam: 24 },
   high: { material: "physical", faceTexture: 256, tileCurve: 8, tileBevel: 3, steam: 120 },
   ultra: { material: "physical", faceTexture: 512, tileCurve: 12, tileBevel: 4, steam: 200 },

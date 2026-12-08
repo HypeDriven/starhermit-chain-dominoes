@@ -31,10 +31,10 @@ import type { Look } from "./quality.ts";
 
 const PI = Math.PI;
 // Framing constants (as js/render3d.js).
-const FRAMING = { fov: 38, camPos: [0, 26, 30], camLook: [0, 0, -2], introFrom: [0, 40, 52], tableSize: 72, feltSize: 56 };
-const TOP_DOWN = [0, 62, 0.01];
-const TILE = { w: 2.0, l: 4.0, h: 0.85, gap: 0.35 };
-const CHAIN = { rowAdvance: 5.2, maxRow: 30.0 };
+const FRAMING = { fov: 36, camPos: [0, 24.5, 22], camLook: [0, 0, 0.8], introFrom: [0, 38, 42], tableSize: 72, feltSize: 56 };
+const TOP_DOWN = [0, 46, 1.8];
+const TILE = { w: 2.0, l: 4.0, h: 0.85, gap: 0.24 };
+const CHAIN = { armLimit: 15.0, bendGap: 0.68 };
 /** The RoomEnvironment's strength (the browser build's scene.environmentIntensity). */
 const ENV_INTENSITY = 0.3;
 
@@ -66,7 +66,7 @@ function arc(ctx: OffscreenCanvasRenderingContext2D, x: number, y: number, r: nu
 }
 /** Drilled pips: a soft dark lip, a lit lower rim and the pip colour in the well; `bump` draws a height map. */
 function drawHalf(ctx: OffscreenCanvasRenderingContext2D, value: number, cx: number, cy: number, size: number, pipColor: string, bump: boolean): void {
-  const u = size / 3.2, r = size * 0.13;
+  const u = size / 3.1, r = size * 0.145;
   for (const [px, py] of PIP_LAYOUTS[value] ?? []) {
     const x = cx + px * u, y = cy + py * u;
     if (bump) {
@@ -121,11 +121,11 @@ function tileFaceTexture(a: number, b: number, normal: boolean): Texture {
   const edge = ctx.createRadialGradient(S / 2, S, S * 0.6, S / 2, S, S * 1.25);
   edge.addColorStop(0, "rgba(0,0,0,0)"); edge.addColorStop(1, "rgba(60,40,20,0.10)");
   ctx.fillStyle = edge; ctx.fillRect(0, 0, c.width, c.height);
-  ctx.lineWidth = 3 * k;
-  ctx.strokeStyle = "rgba(0,0,0,0.42)";
-  ctx.beginPath(); ctx.moveTo(12 * k, S - 1 * k); ctx.lineTo(S - 12 * k, S - 1 * k); ctx.stroke();
-  ctx.strokeStyle = "rgba(255,255,255,0.35)"; ctx.lineWidth = 1.5 * k;
-  ctx.beginPath(); ctx.moveTo(12 * k, S + 2 * k); ctx.lineTo(S - 12 * k, S + 2 * k); ctx.stroke();
+  ctx.lineWidth = 4.5 * k;
+  ctx.strokeStyle = "rgba(0,0,0,0.62)";
+  ctx.beginPath(); ctx.moveTo(11 * k, S - 1 * k); ctx.lineTo(S - 11 * k, S - 1 * k); ctx.stroke();
+  ctx.strokeStyle = "rgba(255,255,255,0.42)"; ctx.lineWidth = 1.6 * k;
+  ctx.beginPath(); ctx.moveTo(11 * k, S + 2.2 * k); ctx.lineTo(S - 11 * k, S + 2.2 * k); ctx.stroke();
   const pin = ctx.createRadialGradient(S / 2 - 2 * k, S - 2 * k, 0, S / 2, S, 6 * k);
   pin.addColorStop(0, "#fff3c4"); pin.addColorStop(0.45, "#caa24a"); pin.addColorStop(1, "#6d5220");
   ctx.fillStyle = pin; arc(ctx, S / 2, S, 5.5 * k);
@@ -178,11 +178,12 @@ function woodCanvas(): OffscreenCanvas {
   for (let i = 0; i < 90; i++) {
     const y = rnd() * S;
     const dark = rnd() > 0.5;
+    const amp = 3.5 * rnd();
     ctx.strokeStyle = dark ? "rgba(0,0,0,0.08)" : "rgba(255,255,255,0.05)";
     ctx.lineWidth = 1 + rnd() * 3;
     ctx.beginPath();
-    ctx.moveTo(0, y);
-    for (let x = 0; x <= S; x += 32) ctx.lineTo(x, y + Math.sin(x * 0.02 + i) * 4 * rnd());
+    ctx.moveTo(0, y + Math.sin(i) * amp);
+    for (let x = 16; x <= S; x += 16) ctx.lineTo(x, y + Math.sin((x / S) * PI * 2 + i) * amp);
     ctx.stroke();
   }
   return c;
@@ -276,7 +277,15 @@ function tileGeometry(curve: number, bevel: number): BufferGeometry {
   }
   uvAttr.needsUpdate = true;
   geo.rotateX(-PI / 2);
-  geo.translate(0, TILE.h / 2 + 0.1, 0);
+  // Center the extruded mesh strictly at (x=0, minY=0, z=0) so doubles, corners and end labels align symmetrically.
+  const rotPos = geo.getAttribute("position")!.array as Float32Array;
+  let cxMin = Infinity, cxMax = -Infinity, cyMin = Infinity, czMin = Infinity, czMax = -Infinity;
+  for (let i = 0; i < rotPos.length; i += 3) {
+    cxMin = Math.min(cxMin, rotPos[i]!); cxMax = Math.max(cxMax, rotPos[i]!);
+    cyMin = Math.min(cyMin, rotPos[i + 1]!);
+    czMin = Math.min(czMin, rotPos[i + 2]!); czMax = Math.max(czMax, rotPos[i + 2]!);
+  }
+  geo.translate(-(cxMin + cxMax) / 2, -cyMin, -(czMin + czMax) / 2);
   geoCache.set(key, geo);
   return geo;
 }
@@ -306,11 +315,13 @@ let steam: Points | null = null;
 let steamPhases: Float32Array | null = null;
 let steamCount = 0;
 let dotTex: Texture | null = null;
-const CUP = { x: -22.5, z: -9 };
+const CUP = { x: -19.5, z: -14.2 };
 let endMarkers: Record<"left" | "right", Mesh> | null = null;
 let endLabels: Record<"left" | "right", TextLabel> | null = null;
 let ghost: Mesh | null = null;
 let selRing: Mesh | null = null;
+let boneRing: Mesh | null = null;
+const BONE = { x: 17.8, z: 11.4 };
 let glow = 1;
 
 interface LitParams { color?: number | Color; map?: Texture | null; bumpMap?: Texture | null; bumpScale?: number; roughness?: number; metalness?: number; clearcoat?: number; clearcoatRoughness?: number }
@@ -368,12 +379,12 @@ function build(): void {
   const wall = new Mesh(new PlaneGeometry(200, 90), lit({ map: wallTexture(), roughness: 1 }));
   wall.position.set(0, 30, -70);
   g.add(wall);
-  winGlow = new Mesh(new PlaneGeometry(46, 34), new MeshBasicMaterial({ color: new Color(0xffe9c4).multiplyScalar(look.bloom ? 1.3 : 1), transparent: true, opacity: 0.5 }));
-  winOpacity = 0.5;
-  winGlow.position.set(-38, 34, -69);
+  winGlow = new Mesh(new PlaneGeometry(46, 34), new MeshBasicMaterial({ color: new Color(0xffe9c4).multiplyScalar(look.bloom ? 1.15 : 1), transparent: true, opacity: 0.14 }));
+  winOpacity = 0.14;
+  winGlow.position.set(-46, 46, -69);
   g.add(winGlow);
   const barMat = lit({ color: new Color(t.wall).multiplyScalar(0.55), roughness: 0.9 });
-  for (const [w, h, x, y] of [[1.2, 34, -38, 34], [46, 1.2, -38, 34], [47.5, 1.6, -38, 17.2], [47.5, 1.6, -38, 50.8]] as const) {
+  for (const [w, h, x, y] of [[1.2, 34, -46, 46], [46, 1.2, -46, 46], [47.5, 1.6, -46, 29.2], [47.5, 1.6, -46, 62.8]] as const) {
     const bar = new Mesh(new PlaneGeometry(w, h), barMat);
     bar.position.set(x, y, -68.8);
     g.add(bar);
@@ -399,6 +410,7 @@ function build(): void {
   if (feltMat instanceof MeshStandardMaterial) { feltMat.envMap = look.reflections ? envTex : null; feltMat.envMapIntensity = 0.08; }
   glow = look.bloom ? 3.2 : 1;
   (selRing!.material as MeshBasicMaterial).color.set(t.accent).multiplyScalar(glow);
+  (boneRing!.material as MeshBasicMaterial).color.set(t.accent).multiplyScalar(glow);
 
   // tiles again in the new look
   for (const key of [...tiles.keys()]) removeTile(key);
@@ -481,16 +493,18 @@ function updateSteam(tm: number, dt: number): void {
 }
 
 function buildCrumbs(g: Group): void {
-  const n = 8;
-  const rng = seededRng("decor");
-  const inst = new InstancedMesh(new BoxGeometry(0.5, 0.5, 0.5), new MeshStandardMaterial({ color: 0xf5f0e2, roughness: 0.9 }), n);
+  const cubes: [number, number, number, number][] = [
+    [CUP.x + 4.1, 0.36, CUP.z + 1.1, 0.25],
+    [CUP.x + 4.95, 0.36, CUP.z + 1.55, 0.85],
+    [CUP.x + 4.5, 1.02, CUP.z + 1.3, 0.5],
+  ];
+  const inst = new InstancedMesh(new BoxGeometry(0.64, 0.64, 0.64), new MeshStandardMaterial({ color: 0xf5f0e2, roughness: 0.88 }), cubes.length);
   const m = new Matrix4();
-  for (let i = 0; i < n; i++) {
-    const x = 18 + rng() * 6, z = -17 + rng() * 5;
-    m.makeRotationY(rng() * PI);
-    m.setPosition(x, 0.35, z);
+  cubes.forEach(([x, y, z, rot], i) => {
+    m.makeRotationY(rot);
+    m.setPosition(x, y, z);
     inst.setMatrixAt(i, m);
-  }
+  });
   inst.instanceMatrix.needsUpdate = true;
   inst.castShadow = true;
   g.add(inst);
@@ -508,7 +522,7 @@ function buildMarkers(g: Group): void {
   endMarkers = { left: mk(), right: mk() };
   if (endLabels) { endLabels.left.dispose(); endLabels.right.dispose(); }
   const lbl = (): TextLabel => {
-    const sp = new TextLabel("0", { size: 1.575, weight: "bold", depthTest: false, resolution: 84, anchor: [0.5, 0.56] });
+    const sp = new TextLabel("0", { size: 1.48, weight: "bold", depthTest: false, resolution: 96, anchor: [0.5, 0.5] });
     sp.visible = false;
     g.add(sp);
     return sp;
@@ -521,6 +535,11 @@ function buildMarkers(g: Group): void {
   selRing.rotation.x = -PI / 2;
   selRing.visible = false;
   g.add(selRing);
+  boneRing = new Mesh(new TorusGeometry(2.7, 0.24, 10, 32), new MeshBasicMaterial({ color: t.accent, transparent: true, opacity: 0.92 }));
+  boneRing.rotation.x = -PI / 2;
+  boneRing.position.set(BONE.x + 0.25, 0.28, BONE.z + 0.25);
+  boneRing.visible = false;
+  g.add(boneRing);
 }
 
 // ---------------------------------------------------------------- tiles
@@ -530,15 +549,129 @@ const tiles = new Map<string, Entry>();
 let lastView: View | null = null;
 let selectedKey: string | null = null;
 let hovered: Pick | null = null;
+let seenChainIds = new Set<string>();
+let recentTile: { key: string; until: number } | null = null;
+let anchorTileId: number | null = null;
 
-function chainSlot(i: number): { x: number; z: number } {
-  const adv = TILE.w + TILE.gap;
-  const perRow = Math.floor(CHAIN.maxRow / adv);
-  const row = Math.floor(i / perRow);
-  const idx = i % perRow;
-  const dir = row % 2 === 0 ? 1 : -1;
-  const xx = dir === 1 ? idx : perRow - 1 - idx;
-  return { x: -CHAIN.maxRow / 2 + xx * adv + adv / 2, z: -14 + row * CHAIN.rowAdvance };
+interface ChainPlacement {
+  x: number; z: number; rotY: number;
+  halfX: number; halfZ: number;
+  inX: number; inZ: number; inDist: number;
+  outX: number; outZ: number; outDist: number;
+  vertical: boolean;
+}
+let lastChainLayout: ChainPlacement[] = [];
+
+/** Stable anchor-based S-curve layout: the opening tile stays fixed near center while left and right arms grow outward without shifting already-placed tiles. */
+function layoutChain(chain: View["chain"]): ChainPlacement[] {
+  if (!chain.length) { anchorTileId = null; return []; }
+  const limit = CHAIN.armLimit;
+  let ai = anchorTileId !== null ? chain.findIndex((c) => c.id === anchorTileId) : -1;
+  if (ai < 0) {
+    ai = Math.floor(chain.length / 2);
+    anchorTileId = chain[ai]!.id;
+  }
+  const out = new Array<ChainPlacement>(chain.length);
+  const vertHalfX = TILE.w / 2 + 0.1;
+  const vertHalfZ = TILE.l / 2 + 0.1;
+  const baseZ = -1.8;
+
+  // Anchor tile at (0, baseZ)
+  const ac = chain[ai]!;
+  const aHalfX = (ac.double ? TILE.w : TILE.l) / 2 + 0.1;
+  const aHalfZ = (ac.double ? TILE.l : TILE.w) / 2 + 0.1;
+  out[ai] = {
+    x: 0, z: baseZ, rotY: ac.double ? 0 : PI / 2,
+    halfX: aHalfX, halfZ: aHalfZ,
+    inX: -1, inZ: 0, inDist: aHalfX,
+    outX: 1, outZ: 0, outDist: aHalfX,
+    vertical: false,
+  };
+
+  // Right arm: ai + 1 .. chain.length - 1 (grows right, bends downward +Z then left -X)
+  let rDir: 1 | -1 = 1;
+  for (let i = ai + 1; i < chain.length; i++) {
+    const c = chain[i]!;
+    const prev = out[i - 1]!;
+    const hx = (c.double ? TILE.w : TILE.l) / 2 + 0.1;
+    const hz = (c.double ? TILE.l : TILE.w) / 2 + 0.1;
+    if (prev.vertical) {
+      const x = prev.x + rDir * (prev.halfX + TILE.gap + hx);
+      const z = prev.z + prev.halfZ - TILE.w / 2 - 0.1;
+      out[i] = {
+        x, z, rotY: c.double ? 0 : (rDir === 1 ? PI / 2 : -PI / 2),
+        halfX: hx, halfZ: hz,
+        inX: -rDir, inZ: 0, inDist: hx,
+        outX: rDir, outZ: 0, outDist: hx,
+        vertical: false,
+      };
+    } else {
+      const nextX = prev.x + rDir * (prev.halfX + TILE.gap + hx);
+      if ((rDir === 1 && nextX + hx > limit) || (rDir === -1 && nextX - hx < -limit)) {
+        const x = prev.x + rDir * (prev.halfX - vertHalfX);
+        const z = prev.z + prev.halfZ + CHAIN.bendGap + vertHalfZ;
+        rDir = (rDir === 1 ? -1 : 1) as 1 | -1;
+        out[i] = {
+          x, z, rotY: 0,
+          halfX: vertHalfX, halfZ: vertHalfZ,
+          inX: 0, inZ: -1, inDist: vertHalfZ,
+          outX: 0, outZ: 1, outDist: vertHalfZ,
+          vertical: true,
+        };
+      } else {
+        out[i] = {
+          x: nextX, z: prev.z, rotY: c.double ? 0 : (rDir === 1 ? PI / 2 : -PI / 2),
+          halfX: hx, halfZ: hz,
+          inX: -rDir, inZ: 0, inDist: hx,
+          outX: rDir, outZ: 0, outDist: hx,
+          vertical: false,
+        };
+      }
+    }
+  }
+
+  // Left arm: ai - 1 .. 0 (grows left -X, bends upward -Z then right +X)
+  let lDir: -1 | 1 = -1;
+  for (let i = ai - 1; i >= 0; i--) {
+    const c = chain[i]!;
+    const prev = out[i + 1]!;
+    const hx = (c.double ? TILE.w : TILE.l) / 2 + 0.1;
+    const hz = (c.double ? TILE.l : TILE.w) / 2 + 0.1;
+    if (prev.vertical) {
+      const x = prev.x + lDir * (prev.halfX + TILE.gap + hx);
+      const z = prev.z - prev.halfZ + TILE.w / 2 + 0.1;
+      out[i] = {
+        x, z, rotY: c.double ? 0 : (lDir === -1 ? PI / 2 : -PI / 2),
+        halfX: hx, halfZ: hz,
+        inX: lDir, inZ: 0, inDist: hx,
+        outX: -lDir, outZ: 0, outDist: hx,
+        vertical: false,
+      };
+    } else {
+      const nextX = prev.x + lDir * (prev.halfX + TILE.gap + hx);
+      if ((lDir === -1 && nextX - hx < -limit) || (lDir === 1 && nextX + hx > limit)) {
+        const x = prev.x + lDir * (prev.halfX - vertHalfX);
+        const z = prev.z - prev.halfZ - CHAIN.bendGap - vertHalfZ;
+        lDir = (lDir === -1 ? 1 : -1) as -1 | 1;
+        out[i] = {
+          x, z, rotY: 0,
+          halfX: vertHalfX, halfZ: vertHalfZ,
+          inX: 0, inZ: -1, inDist: vertHalfZ,
+          outX: 0, outZ: 1, outDist: vertHalfZ,
+          vertical: true,
+        };
+      } else {
+        out[i] = {
+          x: nextX, z: prev.z, rotY: c.double ? 0 : (lDir === -1 ? PI / 2 : -PI / 2),
+          halfX: hx, halfZ: hz,
+          inX: lDir, inZ: 0, inDist: hx,
+          outX: -lDir, outZ: 0, outDist: hx,
+          vertical: false,
+        };
+      }
+    }
+  }
+  return out;
 }
 
 function makeTile(key: string, w: Target): Entry {
@@ -586,15 +719,23 @@ export function sync(view: View, instant: boolean): void {
   lastView = view;
   if (!world || !theme) return;
   const want = new Map<string, Target>();
+  lastChainLayout = layoutChain(view.chain);
+  const nextIds = new Set<string>();
   view.chain.forEach((c, i) => {
-    const slot = chainSlot(i);
-    want.set(String(c.id), { pos: [slot.x, 0.2, slot.z], rotY: c.double ? PI / 2 : 0, faceUp: true, face: [c.a, c.b], group: "chain" });
+    const key = String(c.id);
+    nextIds.add(key);
+    if (!instant && seenChainIds.size > 0 && !seenChainIds.has(key)) {
+      recentTile = { key, until: time + 4.5 };
+    }
+    const slot = lastChainLayout[i]!;
+    want.set(key, { pos: [slot.x, 0.2, slot.z], rotY: slot.rotY, faceUp: true, face: [c.left, c.right], group: "chain" });
   });
+  seenChainIds = nextIds;
   const my = view.myHand || [];
-  const spread = Math.min(24, my.length * 2.6);
+  const spread = Math.min(22, my.length * 2.75);
   my.forEach((id, i) => {
     const tt = my.length <= 1 ? 0 : (i / (my.length - 1)) - 0.5;
-    want.set(String(id), { pos: [tt * spread, 0.2, 15.5 - Math.abs(tt) * 2.0], rotY: 0, tilt: -0.28, standing: true, faceUp: true, face: view.tileFaces[id] ?? null, group: "hand" });
+    want.set(String(id), { pos: [tt * spread, 2.25, 13.0 - Math.abs(tt) * 0.45], rotY: 0, tilt: -0.32, standing: true, faceUp: true, face: view.tileFaces[id] ?? null, group: "hand" });
   });
   (view.opponents || []).forEach((opp, oi) => {
     const p = view.opponentPositions[oi];
@@ -603,13 +744,13 @@ export function sync(view: View, instant: boolean): void {
       const spread2 = Math.min(14, opp.count * 1.5);
       const tt = opp.count <= 1 ? 0 : (i / (opp.count - 1)) - 0.5;
       want.set(`opp-${oi}-${i}`, {
-        pos: [p.x + tt * spread2 * Math.cos(p.rotY), 0.2, p.z + tt * spread2 * Math.sin(p.rotY)],
+        pos: [p.x + tt * spread2 * Math.cos(p.rotY), 2.15, p.z + tt * spread2 * Math.sin(p.rotY)],
         rotY: p.rotY, tilt: 0.24, standing: true, faceUp: false, group: "opp",
       });
     }
   });
   for (let i = 0; i < (view.boneyardCount || 0); i++) {
-    want.set(`bone-${i}`, { pos: [16.2 + (i % 3) * 0.25, 0.2 + Math.floor(i / 3) * (TILE.h + 0.06), 10.2 + (i % 3) * 0.25], rotY: PI / 2, faceUp: false, group: "bone" });
+    want.set(`bone-${i}`, { pos: [BONE.x + (i % 3) * 0.22, 0.2 + Math.floor(i / 3) * (TILE.h + 0.06), BONE.z + (i % 3) * 0.22], rotY: PI / 2, faceUp: false, group: "bone" });
   }
   for (const [key, w] of want) {
     let e = tiles.get(key);
@@ -617,19 +758,22 @@ export function sync(view: View, instant: boolean): void {
       if (e) removeTile(key);
       e = makeTile(key, w);
       tiles.set(key, e);
-      e.mesh.position.set(w.pos[0], instant ? w.pos[1] : w.pos[1] + 6, w.pos[2]);
+      const drop = instant ? 0 : (w.group === "opp" || w.group === "bone" ? 0.25 : 1.1);
+      e.mesh.position.set(w.pos[0], w.pos[1] + drop, w.pos[2]);
       const r = targetRotation(w);
       e.mesh.rotation.set(r.x, r.y, 0, "YXZ");
     }
-    w.lift = key === selectedKey ? 0.9 : 0;
+    w.lift = key === selectedKey ? 1.0 : 0;
     e.target = w;
     if (w.faceUp && w.face) setTileFace(e, w.face[0], w.face[1]);
+    e.mesh.visible = !(topDown && w.group === "hand");
     if (instant || reducedMotion) snapTo(e, w);
   }
   for (const [key, e] of tiles) {
     if (want.has(key)) continue;
-    if (instant || reducedMotion) removeTile(key);
-    else if (!e.removing) { e.removing = true; e.target = { pos: [e.mesh.position.x, 8, e.mesh.position.z], faceUp: e.target.faceUp, rotY: e.target.rotY, standing: e.target.standing, tilt: e.target.tilt, group: "out", remove: true }; }
+    // Remove opponent/boneyard placeholders immediately so no stray tiles float above the table.
+    if (instant || reducedMotion || e.target.group === "opp" || e.target.group === "bone") removeTile(key);
+    else if (!e.removing) { e.removing = true; e.target = { pos: [e.mesh.position.x, 5.5, e.mesh.position.z], faceUp: e.target.faceUp, rotY: e.target.rotY, standing: e.target.standing, tilt: e.target.tilt, group: "out", remove: true }; }
   }
   syncMarkers(view);
   syncSelection();
@@ -639,13 +783,13 @@ const endPos: Record<"left" | "right", [number, number, number] | null> = { left
 function syncMarkers(view: View): void {
   if (!endMarkers || !endLabels || !theme) return;
   const show = view.myTurn && view.selectedPlayable;
-  if (view.chain.length > 0) {
-    const s0 = chainSlot(0), s1 = chainSlot(view.chain.length - 1);
-    endPos.left = [s0.x - 2.6, 0.25, s0.z];
-    endPos.right = [s1.x + 2.6, 0.25, s1.z];
+  if (lastChainLayout.length > 0) {
+    const s0 = lastChainLayout[0]!, s1 = lastChainLayout[lastChainLayout.length - 1]!;
+    endPos.left = [s0.x + s0.inX * (s0.inDist + 2.1), 0.25, s0.z + s0.inZ * (s0.inDist + 2.1)];
+    endPos.right = [s1.x + s1.outX * (s1.outDist + 2.1), 0.25, s1.z + s1.outZ * (s1.outDist + 2.1)];
   } else {
-    endPos.left = [0, 0.25, -14];
-    endPos.right = [0, 0.25, -14];
+    endPos.left = [0, 0.25, -2.2];
+    endPos.right = [0, 0.25, -2.2];
   }
   for (const end of ["left", "right"] as const) {
     const marker = endMarkers[end];
@@ -658,12 +802,22 @@ function syncMarkers(view: View): void {
     }
     const val = end === "left" ? view.leftEnd : view.rightEnd;
     const lbl = endLabels[end];
-    lbl.visible = marker.visible && val !== null;
+    // Show open-end numbers beside the chain; wait until the end tile is near its slot so labels never float alone mid-flight.
+    const endTile = view.chain.length > 0 ? tiles.get(String(view.chain[end === "left" ? 0 : view.chain.length - 1]!.id)) : null;
+    const settledNear = !endTile || (
+      Math.hypot(endTile.target.pos[0] - endTile.mesh.position.x, endTile.target.pos[2] - endTile.mesh.position.z) < 1.2
+    );
+    lbl.visible = lastChainLayout.length > 0 && val !== null && !!endPos[end] && (marker.visible || settledNear);
     if (lbl.visible) {
       const p = endPos[end]!;
-      lbl.position.set(p[0], 2.2, p[2]);
+      lbl.position.set(p[0], marker.visible ? 0.5 : 0.85, p[2]);
       lbl.text = String(val);
     }
+  }
+  if (boneRing && theme) {
+    const mustDraw = view.myTurn && view.canDraw && Object.keys(view.playableTiles).length === 0 && (view.boneyardCount || 0) > 0;
+    boneRing.visible = mustDraw;
+    if (mustDraw) (boneRing.material as MeshBasicMaterial).color.set(theme.accent).multiplyScalar(glow);
   }
   syncGhost(view);
 }
@@ -683,19 +837,40 @@ export function setSelected(id: number | null): void {
 }
 function syncSelection(): void {
   const e = selectedKey ? tiles.get(selectedKey) : null;
+  const playable = !!(lastView?.myTurn && e && e.target.group === "hand" && lastView.playableTiles[Number(e.key)]);
   if (selRing) {
-    selRing.visible = !!(e && !e.removing);
-    if (e && selRing.visible) selRing.position.set(e.mesh.position.x, 0.22, e.mesh.position.z);
+    selRing.visible = !!(e && !e.removing && playable);
+    if (e && selRing.visible) selRing.position.set(e.target.pos[0], 0.25, e.target.pos[2]);
   }
   for (const [, x] of tiles) {
-    const isSel = x.key === selectedKey;
+    const isSel = x.key === selectedKey && playable;
     if (!x.target.remove) x.target.lift = isSel ? 0.9 : 0;
     const m = x.faceMat as MeshStandardMaterial;
+    if ("color" in m && x.target.group === "hand" && lastView) {
+      const dim = lastView.myTurn && !lastView.playableTiles[Number(x.key)];
+      m.color.set(dim ? 0x8f887d : 0xffffff);
+    } else if ("color" in m && x.target.group === "chain") {
+      m.color.set(0xffffff);
+    }
     if ("emissive" in m && theme) {
       m.emissive.set(isSel ? theme.accent : 0x000000);
       m.emissiveIntensity = isSel ? 0.25 : 0;
     }
   }
+}
+
+/** True when the camera intro and all tiles have reached their targets. */
+export function isSettled(): boolean {
+  if (camT < 1) return false;
+  for (const [, e] of tiles) {
+    if (e.removing) return false;
+    const w = e.target;
+    const dx = w.pos[0] - e.mesh.position.x;
+    const dy = (w.pos[1] + (w.lift || 0)) - e.mesh.position.y;
+    const dz = w.pos[2] - e.mesh.position.z;
+    if (dx * dx + dy * dy + dz * dz > 0.05) return false;
+  }
+  return true;
 }
 
 /** Skip: every tile at its exact target, the camera settled. */
@@ -711,26 +886,33 @@ export function settle(): void {
 /** Clears the table (no match). */
 export function clear(): void {
   lastView = null;
+  lastChainLayout = [];
+  seenChainIds.clear();
+  recentTile = null;
+  anchorTileId = null;
   for (const key of [...tiles.keys()]) removeTile(key);
   selectedKey = null;
   if (endMarkers) { endMarkers.left.visible = endMarkers.right.visible = false; }
   if (endLabels) { endLabels.left.visible = endLabels.right.visible = false; }
   if (ghost) ghost.visible = false;
   if (selRing) selRing.visible = false;
+  if (boneRing) boneRing.visible = false;
 }
 
 // ---------------------------------------------------------------- picking
-export type Pick = { kind: "tile"; tileId: number } | { kind: "end"; end: "left" | "right" } | { kind: "table" };
+export type Pick = { kind: "tile"; tileId: number } | { kind: "end"; end: "left" | "right" } | { kind: "boneyard" } | { kind: "table" };
 const ray = new Raycaster();
-/** What lies under a window pixel: a hand tile, a shown end marker, or the table. */
+/** What lies under a window pixel: a hand tile, a shown end marker, the boneyard, or the table. */
 export function pick(x: number, y: number): Pick {
   if (!renderer.camera) return { kind: "table" };
   ray.setFromCamera(pointerToNdc(x, y), camera);
   const objs: Object3D[] = [];
   const owner = new Map<Object3D, Pick>();
   for (const [key, e] of tiles) {
-    if (e.target.group === "hand" && !e.removing) { objs.push(e.mesh); owner.set(e.mesh, { kind: "tile", tileId: Number(key) }); }
+    if (e.target.group === "hand" && !e.removing && e.mesh.visible) { objs.push(e.mesh); owner.set(e.mesh, { kind: "tile", tileId: Number(key) }); }
+    else if (e.target.group === "bone" && !e.removing) { objs.push(e.mesh); owner.set(e.mesh, { kind: "boneyard" }); }
   }
+  if (boneRing?.visible) { objs.push(boneRing); owner.set(boneRing, { kind: "boneyard" }); }
   if (endMarkers) for (const end of ["left", "right"] as const) {
     if (endMarkers[end].visible) { objs.push(endMarkers[end]); owner.set(endMarkers[end], { kind: "end", end }); }
   }
@@ -756,31 +938,42 @@ function applyCamera(tt: number): void {
   const ease = tt >= 1 ? 1 : 1 - Math.pow(1 - tt, 3);
   const p = FRAMING.introFrom, q = topDown ? TOP_DOWN : FRAMING.camPos;
   const l = (a: number, b: number): number => a + (b - a) * ease;
-  camera.position.set(l(p[0]!, q[0]!) * distScale, l(p[1]!, q[1]!) * distScale, l(p[2]!, q[2]!) * distScale);
+  const tx = l(p[0]!, q[0]!), ty = l(p[1]!, q[1]!), tz = l(p[2]!, q[2]!);
+  camera.position.set(
+    look0.x + (tx - look0.x) * distScale,
+    look0.y + (ty - look0.y) * distScale,
+    look0.z + (tz - look0.z) * distScale,
+  );
   camera.lookAt(look0);
   basePos.copy(camera.position);
 }
-/** Pulls the camera back until the hand arc and the chain area fit the play area (the chain strip covers its bottom). */
+/** Pulls the camera back until the hand arc, props and chain area fit the play area cleanly above the chain strip. */
 function fitCamera(): void {
   const q = topDown ? TOP_DOWN : FRAMING.camPos;
   const pts: Vector3[] = [];
-  for (const x of [-13.5, 13.5]) pts.push(new Vector3(x, 2.4, 16.8));
-  for (const x of [-14, 14]) pts.push(new Vector3(x, 0, -14));
-  pts.push(new Vector3(0, 0, -18));
+  for (const x of [-15, 15]) pts.push(new Vector3(x, 3.8, 14.2));
+  pts.push(new Vector3(CUP.x - 3.6, 0.5, CUP.z));
+  pts.push(new Vector3(20, 0.5, -13));
+  pts.push(new Vector3(BONE.x + 2.8, 1.5, BONE.z + 1.2));
+  pts.push(new Vector3(0, 2.5, -20.5));
   const v = new Vector3();
   let ds = 1;
   const margin = 0.9;
   // The projection without the view offset: the play area's own frustum.
   const probe = new PerspectiveCamera(camera.fov, view.w / view.h, 0.5, 300);
   for (let i = 0; i < 14; i++) {
-    probe.position.set(q[0]! * ds, q[1]! * ds, q[2]! * ds);
+    probe.position.set(
+      look0.x + (q[0]! - look0.x) * ds,
+      look0.y + (q[1]! - look0.y) * ds,
+      look0.z + (q[2]! - look0.z) * ds,
+    );
     probe.lookAt(look0);
     probe.updateMatrixWorld();
     probe.updateProjectionMatrix();
     let worst = 0;
     for (const p of pts) {
       v.copy(p).project(probe);
-      const yLimit = v.y < 0 ? 0.74 : margin;
+      const yLimit = v.y < 0 ? 0.62 : 0.84;
       worst = Math.max(worst, Math.abs(v.x), Math.abs(v.y) * (margin / yLimit));
     }
     if (worst <= margin) break;
@@ -788,8 +981,8 @@ function fitCamera(): void {
   }
   distScale = ds;
 }
-export function resetCamera(): void { topDown = false; camT = 1; fitCamera(); applyCamera(1); }
-export function toggleTopDown(): boolean { topDown = !topDown; camT = 1; fitCamera(); applyCamera(1); return topDown; }
+export function resetCamera(): void { topDown = false; camT = 1; for (const [, e] of tiles) if (e.target.group === "hand") e.mesh.visible = true; fitCamera(); applyCamera(1); }
+export function toggleTopDown(): boolean { topDown = !topDown; camT = 1; for (const [, e] of tiles) if (e.target.group === "hand") e.mesh.visible = !topDown; fitCamera(); applyCamera(1); return topDown; }
 export function isTopDown(): boolean { return topDown; }
 /** A new match: the authored swoop in (none with reduced motion). */
 export function intro(): void { topDown = false; camT = reducedMotion ? 1 : 0; fitCamera(); applyCamera(camT); }
@@ -854,38 +1047,56 @@ export function setReducedMotion(on: boolean): void {
 }
 
 // ---------------------------------------------------------------- the frame
-const K = 90, C = 2 * Math.sqrt(K);
-/** Each frame: the intro swoop, the shake, the tiles' springs, the steam, the window light, the marker pulse. */
+/** Each frame: the intro swoop, the shake, unconditionally stable tile glide, the steam, the window light, the marker pulse. */
 export function update(dtIn: number): void {
   const dt = Math.min(0.05, Math.max(0, dtIn));
   time += dt;
-  if (camT < 1) { camT = Math.min(1, camT + dt / 1.4); applyCamera(camT); }
+  if (camT < 1) { camT = Math.min(1, camT + dt / 0.85); applyCamera(camT); }
   if (shakeAmp > 0.001 && !reducedMotion) {
     camera.position.x = basePos.x + Math.sin(time * 90) * shakeAmp;
     camera.position.y = basePos.y + Math.cos(time * 110) * shakeAmp * 0.6;
     shakeAmp *= Math.pow(0.02, dt);
   } else if (camT >= 1) camera.position.copy(basePos);
 
+  const ps = reducedMotion ? 1 : 1 - Math.exp(-11 * dt);
+  const rs = reducedMotion ? 1 : 1 - Math.exp(-12 * dt);
   for (const [, e] of [...tiles]) {
     const w = e.target;
     const m = e.mesh;
     const tx = w.pos[0], ty = w.pos[1] + (w.lift || 0), tz = w.pos[2];
     if (reducedMotion) m.position.set(tx, ty, tz);
     else {
-      e.vel.x += (K * (tx - m.position.x) - C * e.vel.x) * dt;
-      e.vel.y += (K * (ty - m.position.y) - C * e.vel.y) * dt;
-      e.vel.z += (K * (tz - m.position.z) - C * e.vel.z) * dt;
-      m.position.x += e.vel.x * dt;
-      m.position.y += e.vel.y * dt;
-      m.position.z += e.vel.z * dt;
+      const distXZ = Math.hypot(tx - m.position.x, tz - m.position.z);
+      const arc = w.group === "chain" && distXZ > 0.35 ? Math.min(2.2, distXZ * 0.22) : 0;
+      m.position.x += (tx - m.position.x) * ps;
+      m.position.y += (ty + arc - m.position.y) * ps;
+      m.position.z += (tz - m.position.z) * ps;
+      if (distXZ < 0.02 && Math.abs(ty - m.position.y) < 0.02) m.position.set(tx, ty, tz);
     }
     const r = targetRotation(w);
-    const rs = reducedMotion ? 1 : Math.min(1, dt * 10);
     m.rotation.x += (r.x - m.rotation.x) * rs;
     m.rotation.y += (r.y - m.rotation.y) * rs;
-    if (w.remove && m.position.y > 6.5) removeTile(e.key);
+    if (w.remove && m.position.y > 4.6) removeTile(e.key);
   }
-  if (selRing?.visible && selectedKey) { const e = tiles.get(selectedKey); if (e) selRing.position.set(e.mesh.position.x, 0.22, e.mesh.position.z); }
+  if (recentTile && theme) {
+    const e = tiles.get(recentTile.key);
+    const left = recentTile.until - time;
+    if (e && left > 0) {
+      const m = e.faceMat as MeshStandardMaterial;
+      if ("emissive" in m) {
+        const k = Math.min(1, left / 1.4);
+        m.emissive.set(theme.accent);
+        m.emissiveIntensity = 0.22 * k;
+      }
+    } else {
+      if (e) {
+        const m = e.faceMat as MeshStandardMaterial;
+        if ("emissive" in m && e.key !== selectedKey) { m.emissive.set(0x000000); m.emissiveIntensity = 0; }
+      }
+      recentTile = null;
+    }
+  }
+  if (selRing?.visible && selectedKey) { const e = tiles.get(selectedKey); if (e) selRing.position.set(e.target.pos[0], 0.25, e.target.pos[2]); }
 
   if (steam && !reducedMotion) updateSteam(time, dt);
   if (look?.ambience && !reducedMotion && winGlow) {
@@ -897,6 +1108,25 @@ export function update(dtIn: number): void {
   if (endMarkers) {
     const pulse = reducedMotion ? 1 : 1 + Math.sin(time * 5) * 0.08;
     for (const end of ["left", "right"] as const) if (endMarkers[end].visible) endMarkers[end].scale.setScalar(pulse);
+  }
+  if (endLabels && lastView && lastChainLayout.length > 0) {
+    for (const end of ["left", "right"] as const) {
+      const lbl = endLabels[end];
+      if (lbl.visible || !endPos[end]) continue;
+      const val = end === "left" ? lastView.leftEnd : lastView.rightEnd;
+      if (val === null) continue;
+      const endTile = tiles.get(String(lastView.chain[end === "left" ? 0 : lastView.chain.length - 1]!.id));
+      if (!endTile || Math.hypot(endTile.target.pos[0] - endTile.mesh.position.x, endTile.target.pos[2] - endTile.mesh.position.z) < 1.2) {
+        const p = endPos[end]!;
+        lbl.position.set(p[0], endMarkers?.[end].visible ? 0.5 : 0.85, p[2]);
+        lbl.text = String(val);
+        lbl.visible = true;
+      }
+    }
+  }
+  if (boneRing?.visible) {
+    const pulse = reducedMotion ? 1 : 1 + Math.sin(time * 5) * 0.07;
+    boneRing.scale.setScalar(pulse);
   }
 }
 void Vector2;

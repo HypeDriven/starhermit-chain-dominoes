@@ -16,7 +16,7 @@
 //   account's per-player settings) are migrated, then removed. Volumes,
 //   mute, graphics, reduced motion, high contrast and text size are the
 //   runtime's Options;
-// - the player's name, the invite link, the high-score board's rows and
+// - the player's name, the invite link, the ruleset boards' rows and
 //   posting a finished ranked match's score through score-script.js
 //   (leaderboards.submitScore), matchmaking, and the platform's clock for
 //   the daily's date.
@@ -24,8 +24,8 @@ import { preferences, type JsonValue } from "starhermit:engine";
 import {
   inviteLink as fetchInviteLink, leaderboards, matchmaking, onPlayerChange, player, profile, serverNow, serverTime,
 } from "starhermit:platform";
-import { saves, settings as store, storage } from "starhermit:storage";
-import { ProgressLib as M, type Doc, type Store } from "./classic.ts";
+import { saves, settings as store } from "starhermit:storage";
+import { ProgressLib as M, type Doc, type RulesKey, type Store } from "./classic.ts";
 import { tr } from "./i18n.ts";
 
 // --- the save ------------------------------------------------------------------------------
@@ -184,7 +184,6 @@ function refreshPlayer(): void {
   invite = null;
   if (!player()) return;
   fetchInviteLink().then((u) => { invite = u; }, () => { invite = null; });
-  void highScoreBoard().catch(() => null);
 }
 onPlayerChange(() => refreshPlayer());
 
@@ -192,29 +191,17 @@ onPlayerChange(() => refreshPlayer());
 export function nowMs(): number { return serverNow() ?? Date.now(); }
 
 // --- the StarHermit leaderboards -----------------------------------------------------------
-const BOARD_KEY = "chaindominoes.board-id";
-let boardId: string | null = null;
-/** The high-score board's id: listed signed in, then kept on the device so a guest can read it. */
-async function highScoreBoard(): Promise<string | null> {
-  if (boardId) return boardId;
-  if (player()) {
-    try {
-      const list = await leaderboards.list();
-      const b = list.find((x) => x.key === "high-score") ?? list[0];
-      if (b) { boardId = b.id; try { storage.set(BOARD_KEY, b.id); } catch { /* full */ } }
-    } catch { /* offline */ }
-  }
-  if (!boardId) { try { boardId = storage.getText(BOARD_KEY); } catch { boardId = null; } }
-  return boardId;
-}
+const BOARD_KEYS: Record<RulesKey, string> = {
+  draw: "draw-score", block: "block-score", "all-fives": "all-fives-score",
+};
 export interface BoardRow { rank: number | null; name: string; score: number; mine: boolean }
-/** The high-score board's top 20 (names from the players' profiles); ok false when it cannot be read. */
-export async function fetchLeaderboard(): Promise<{ ok: boolean; entries: BoardRow[] }> {
+/** The selected board's top twenty. Guests can also read active boards. */
+export async function fetchLeaderboard(key: RulesKey = "draw"): Promise<{ ok: boolean; entries: BoardRow[] }> {
   const me = player();
   try {
-    const id = await highScoreBoard();
-    if (!id) return { ok: false, entries: [] };
-    const page = await leaderboards.entries(id, { pageSize: 20 });
+    const board = (await leaderboards.list()).find(candidate => candidate.key === BOARD_KEYS[key]);
+    if (!board) return { ok: false, entries: [] };
+    const page = await leaderboards.entries(board.id, { pageSize: 20 });
     const entries = await Promise.all(page.items.map(async (e) => {
       let name = e.username || tr("Player {id}", { id: e.userId.slice(0, 6) });
       if (me && e.userId === me.userId) name = me.displayName;
@@ -226,9 +213,13 @@ export async function fetchLeaderboard(): Promise<{ ok: boolean; entries: BoardR
 }
 
 /** Signed in only: post a finished match's score through score-script.js; { posted, rank }. Never rejects. */
-export async function postLeaderboard(total: number): Promise<{ posted: boolean; rank: number | null }> {
-  const r = await leaderboards.submitScore("high-score", Math.max(0, Math.round(total)));
-  return { posted: r.accepted, rank: r.rank };
+export async function postLeaderboard(total: number, key: RulesKey = "draw"): Promise<{ posted: boolean; rank: number | null }> {
+  try {
+    const r = await leaderboards.submitScore(BOARD_KEYS[key], Math.max(0, Math.round(total)));
+    return { posted: r.accepted, rank: r.rank };
+  } catch {
+    return { posted: false, rank: null };
+  }
 }
 
 // --- matchmaking (the browser build's "Find public match") -----------------------------------

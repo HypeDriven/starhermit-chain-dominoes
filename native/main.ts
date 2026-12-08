@@ -26,7 +26,7 @@ import * as ui from "starhermit:ui";
 import { onSessionEnded, onPlayerChange, requestSignIn } from "starhermit:platform";
 import {
   Content as C, ProgressLib as P, Rules as R, Session,
-  type Achievement, type Cmd, type Content, type MatchConfig, type Results, type RoundResult, type SessionInstance, type Stage, type Tutorial, type View,
+  type Achievement, type Cmd, type Content, type MatchConfig, type Results, type RoundResult, type RulesKey, type Ruleset, type SessionInstance, type Stage, type TableChoice, type Tutorial, type View,
 } from "./classic.ts";
 import * as audio from "./audio.ts";
 import { sfx } from "./audio.ts";
@@ -52,15 +52,18 @@ export const app = {
   overlayOpenedFrame: 0,
   focusNext: null as string | null,
   setup: null as SetupKind | null,
-  practice: { players: 2, difficulty: "medium", targetScore: 100, drawRule: "until-playable" },
+  practice: { players: 2, difficulty: "medium", targetScore: 100, rule: "until-playable" as TableChoice, partnership: false },
   round: null as RoundResult | null,
   results: null as Results | null,
   lessonDone: null as Tutorial | null,
   lb: null as { state: "leaderboardPosting" | "leaderboardRank" | "leaderboardPosted" | "leaderboardNotPosted"; rank?: number | null } | null,
   caption: null as { text: string; until: number } | null,
   clockMs: null as number | null,
-  hintTile: null as { id: number; until: number } | null,
+  hintTile: null as { id: number; until: number; text?: string } | null,
+  fivesAward: null as { text: string; until: number } | null,
+  lastMove: null as { text: string; until: number } | null,
   lbTab: "local" as "local" | "global" | "daily",
+  lbRuleset: "draw" as RulesKey,
   boardRows: null as { name: string; score: string }[] | null,
   boardNote: "",
   matchmaking: false,
@@ -79,6 +82,19 @@ let actionSeq = 0;
 export function progress(): ReturnType<typeof platform.getDoc>["progress"] { return platform.getDoc().progress; }
 export function profileName(): string { return platform.displayName(); }
 export function today(): ReturnType<typeof C.dailyForDate> { return C.dailyForDate(new Date(platform.nowMs())); }
+const RULE_LABELS: Record<RulesKey, string> = { draw: N("Draw"), block: N("Block"), "all-fives": N("All Fives") };
+export function rulesetLabel(key: RulesKey): string { return tr(RULE_LABELS[key]); }
+export function practiceRules(): Ruleset {
+  const setup = app.practice;
+  const rule = setup.rule;
+  return {
+    targetScore: setup.targetScore,
+    drawRule: rule === "all-fives" ? "until-playable" : rule,
+    ...(rule === "all-fives" ? { scoring: rule } : {}),
+    ...(setup.players === 4 && setup.partnership ? { partnership: true } : {}),
+  };
+}
+export function teamLabel(team: number): string { return tr("Team {n}", { n: team + 1 }); }
 export function contentName(c: Content | null): string {
   if (!c) return "";
   if ("kind" in c && c.kind === "daily") return C.dailyNameText(c as never, tr);
@@ -189,17 +205,26 @@ export function startJourneyStage(s: Stage): void { startMatch("journey", s, C.s
 export function startDaily(): void { const d = today(); startMatch("daily", d, C.dailyToConfig(d, profileName())); }
 export function startPractice(): void {
   const f = app.practice;
-  const cfg = C.practiceConfig({ players: f.players, difficulty: f.difficulty, targetScore: f.targetScore, drawRule: f.drawRule, seed: "p" + Math.floor(platform.nowMs()) }, profileName());
+  const ruleset = practiceRules();
+  const cfg = C.practiceConfig({
+    players: f.players, difficulty: f.difficulty, targetScore: ruleset.targetScore, drawRule: ruleset.drawRule || "until-playable",
+    scoring: ruleset.scoring, partnership: ruleset.partnership, seed: "p" + Math.floor(platform.nowMs()),
+  }, profileName());
   startMatch("practice", { id: "practice", name: "Practice" }, cfg);
 }
 export function startChallenge(i: number): void {
   const ch = C.CHALLENGES[i];
   if (ch) startMatch("challenge", ch, C.challengeToConfig(ch, profileName()));
 }
-export function startHotseat(): void {
+export function startHotseat(partnership = false): void {
+  const players: MatchConfig["players"] = [
+    { id: "p1", name: "Player 1", kind: "human" }, { id: "p2", name: "Player 2", kind: "human" },
+  ];
+  if (partnership) players.push({ id: "p3", name: "Player 3", kind: "human" }, { id: "p4", name: "Player 4", kind: "human" });
   const cfg: MatchConfig = {
-    seed: "hotseat:" + Math.floor(platform.nowMs()), ruleset: { targetScore: 100 },
-    players: [{ id: "p1", name: "Player 1", kind: "human" }, { id: "p2", name: "Player 2", kind: "human" }],
+    seed: "hotseat:" + Math.floor(platform.nowMs()),
+    ruleset: { targetScore: 100, ...(partnership ? { partnership: true, scoring: "all-fives" } : {}) },
+    players,
   };
   startMatch("practice", { id: "hotseat", name: "Pass and Play" }, cfg);
 }
@@ -212,11 +237,20 @@ export function startMatch(mode: string, content: Content | null, config: MatchC
   app.lb = null;
   app.clockMs = null;
   app.hintTile = null;
+  app.fivesAward = null;
+  app.lastMove = null;
   if (game) game.leave();
   timers.length = 0;
   const s = new Session({ store: platform.sessionStore, audio: sfx, timers: stepTimers, externalClock: true });
   game = s;
-  s.onView = (v) => { view = v; if (v) { render.sync(v, false); render.setSelected(v.selectedTile); } };
+  s.onView = (v) => {
+    if (v && v.myTurn && v.selectedTile !== null && !v.playableTiles[v.selectedTile] && Object.keys(v.playableTiles).length === 0) {
+      s.selectedTile = null;
+      v = s.buildView();
+    }
+    view = v;
+    if (v) { render.sync(v, false); render.setSelected(v.selectedTile); }
+  };
   s.onAnnounce = (text, kind) => announce(text, kind === "error" ? "error" : "status");
   s.onEvent = (name, payload) => onSessionEvent(name, payload);
   s.renderer = rendererHooks;
@@ -255,6 +289,7 @@ export function doAction(cmd: Cmd): void {
   sfx.ack();
   const res = game.act(cmd, "a" + (++actionSeq));
   if (res && res.ok === false && res.reason) haptic(100);
+  if (res?.ok) { app.hintTile = null; app.lastMove = null; }
 }
 export function commitToEnd(end: "left" | "right"): void {
   if (!game || game.selectedTile === null) return;
@@ -277,24 +312,30 @@ export function onPick(p: render.Pick): void {
       haptic(15);
     }
   } else if (p.kind === "end") commitToEnd(p.end);
+  else if (p.kind === "boneyard") { if (view?.myTurn && view.canDraw) draw(); }
   else if (game.selectedTile !== null) { game.selectedTile = null; game._emitView(); }
 }
 export function draw(): void { if (canAct()) doAction({ type: "draw" }); }
 export function pass(): void { if (canAct()) doAction({ type: "pass" }); }
 export function hint(): void { if (canAct() && game) game.hint(); }
-export function undo(): void { if (canAct() && game) game.undo(); }
-export function skip(): void { if (canAct() && game) game.skipToSettled(); }
+export function undo(): void {
+  if (canAct() && game?.undo().ok) { app.fivesAward = null; app.lastMove = null; }
+}
+let pendingSkip = false;
+export function skip(): void { if (canAct() && game) pendingSkip = true; }
 export function toggleView(): void { render.toggleTopDown(); }
 export function selectStep(dir: -1 | 1): void {
   if (!game || !canAct() || !view || !view.myTurn) return;
   const hand = view.myHand;
   if (!hand.length) return;
+  const playable = hand.filter((id) => !!view!.playableTiles[id]);
+  const pool = playable.length ? playable : hand;
   const cur = game.selectedTile;
-  const idx = cur === null ? -1 : hand.indexOf(cur);
-  const next = idx < 0 ? 0 : Math.min(hand.length - 1, Math.max(0, idx + dir));
+  const idx = cur === null ? -1 : pool.indexOf(cur);
+  const next = idx < 0 ? 0 : Math.min(pool.length - 1, Math.max(0, idx + dir));
   sfx.scrollTick();
-  if (hand[next] !== cur) game.selectTile(hand[next]!);
-  app.focusNext = `tile-${hand[next]}`;
+  if (pool[next] !== cur) game.selectTile(pool[next]!);
+  app.focusNext = `tile-${pool[next]}`;
   app.openedFrame = frame().frame - 1;
 }
 
@@ -302,11 +343,31 @@ function onSessionEvent(name: string, payload: unknown): void {
   if (name === "round-end") showRoundOverlay(payload as RoundResult);
   else if (name === "results") showResults(payload as Results);
   else if (name === "invalid") haptic(140);
+  else if (name === "fives-score") {
+    const earned = payload as { player: number; points: number };
+    const state = game?.state;
+    const scorer = state?.players[earned.player];
+    if (!state || !scorer) return;
+    const team = R.teamForSeat(state, earned.player);
+    const text = tr("{name} +{points} points", {
+      name: team === null ? pn(scorer.name) : teamLabel(team), points: earned.points,
+    });
+    app.fivesAward = { text, until: now() + 2.2 };
+    announce(text);
+  }
+  else if (name === "ai-action") {
+    const a = payload as { name: string; type: "play" | "draw" | "pass"; tile: [number, number] | null };
+    const detail = a.type === "play" && a.tile ? `${a.tile[0]}|${a.tile[1]}` : a.type === "draw" ? tr("Draw") : tr("Pass");
+    app.lastMove = { text: `${pn(a.name)} · ${detail}`, until: Infinity };
+  }
   else if (name === "achievement") { const a = payload as Achievement; sfx.success(); toast(tr("Achievement: {name} — {desc}", { name: tr(a.name), desc: tr(a.desc) })); }
   else if (name === "tutorial-complete") showTutorialComplete(payload as Tutorial);
   else if (name === "hint") {
     const m = payload as Cmd;
-    if (m.type === "play" && m.tileId !== undefined) app.hintTile = { id: m.tileId, until: now() + 2.2 };
+    app.hintTile = { id: m.type === "play" && m.tileId !== undefined ? m.tileId : -1, until: now() + 10.0, text: m.hintText };
+    if (m.type === "play" && m.tileId !== undefined && game && game.selectedTile !== m.tileId) {
+      game.selectTile(m.tileId);
+    }
   } else if (name === "clock") {
     const ms = (payload as { remainingMs: number }).remainingMs;
     app.clockMs = ms;
@@ -424,33 +485,49 @@ function showTutorialComplete(def: Tutorial): void {
 }
 /** Signed in: ranked matches (Daily, Challenge, Journey) post the final score; the results show the rank. */
 function postToLeaderboard(res: Results): void {
-  const mode = game?.mode;
   app.lb = null;
-  if (!platform.signedIn() || !(mode === "daily" || mode === "challenge" || mode === "journey") || !res.entry) return;
+  if (!platform.signedIn() || !res.submitScore) return;
   const line = { state: "leaderboardPosting" as const };
   app.lb = line;
-  void platform.postLeaderboard(res.entry.score).then((r) => {
+  void platform.postLeaderboard(res.entry.score, P.rulesKey(res.entry.ruleset)).then((r) => {
     if (app.lb !== line) return;
     app.lb = { state: !r.posted ? "leaderboardNotPosted" : r.rank ? "leaderboardRank" : "leaderboardPosted", rank: r.rank };
   });
 }
 
 // ------------------------------------------------------------------ profile and data
+let boardRequest = 0;
 export function refreshBoard(): void {
+  const request = ++boardRequest;
   const kind = app.lbTab;
+  const rule = app.lbRuleset;
   app.boardRows = null;
   app.boardNote = "";
-  if (kind === "local") {
-    const board = P.localBoard().slice(0, 20);
+  const local = (): void => {
+    const entries = P.localBoard(rule);
+    const daily = kind === "daily" ? today().id : null;
+    const board = daily
+      ? entries.filter(e => e.mode === "daily" && e.contentId === daily).sort((a, b) => a.at - b.at).slice(0, 1)
+      : entries.slice(0, 20);
     app.boardRows = board.map((e) => ({ name: pn(e.name), score: `${tr("{n} pts", { n: e.score })} (${tr(e.mode)}, ${fmtTime(e.durationMs || 0)})` }));
     app.boardNote = N("Stored on this device only.");
-    return;
-  }
-  void platform.fetchLeaderboard().then((r) => {
-    if (app.lbTab !== kind) return;
+  };
+  if (kind !== "global") { local(); return; }
+  void platform.fetchLeaderboard(rule).then((r) => {
+    if (request !== boardRequest) return;
+    if (!r.ok) {
+      local();
+      app.boardNote = N("Platform board unavailable. Showing this ruleset’s device scores.");
+      return;
+    }
     app.boardRows = r.entries.map((e) => ({ name: e.name, score: tr("{n} pts", { n: e.score }) }));
-    app.boardNote = r.ok ? "" : platform.signedIn() ? N("Platform board unavailable — showing nothing yet.") : N("This game has no platform leaderboard — personal bests live on this device and in your cloud save.");
   });
+}
+export function setBoardRuleset(key: RulesKey): void {
+  if (app.lbRuleset === key) return;
+  app.lbRuleset = key;
+  sfx.tabSwitch();
+  refreshBoard();
 }
 export function setBoardTab(kind: typeof app.lbTab): void {
   if (app.lbTab === kind) return;
@@ -539,7 +616,7 @@ onAction((e) => {
     case "pause": pauseGame(); return;
     case "undo": undo(); return;
     case "hint": hint(); return;
-    case "camera": render.resetCamera(); return;
+    case "camera": toggleView(); return;
     default: break;
   }
   const v = view;
@@ -657,11 +734,17 @@ onFixedUpdate(() => {
 let frameDt = 0;
 onUpdate((dt) => {
   frameDt = dt;
+  if (pendingSkip) {
+    pendingSkip = false;
+    if (canAct() && game) game.skipToSettled();
+  }
   applyLook();
   audio.update();
   const t0 = now();
   if (app.caption && t0 > app.caption.until) app.caption = null;
   if (app.hintTile && t0 > app.hintTile.until) app.hintTile = null;
+  if (app.fivesAward && t0 > app.fivesAward.until) app.fivesAward = null;
+  if (app.lastMove && t0 > app.lastMove.until) app.lastMove = null;
 });
 onRender(__l10nRender(() => {
   drawScreens();

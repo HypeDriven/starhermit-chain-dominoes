@@ -5,7 +5,7 @@
   "description": "Chain Dominoes — café-tabletop tile game, on the StarHermit engine.",
   "scripts": {
     "test": "npm run test:unit && npm run test:native",
-    "test:unit": "node --test tests/progress.test.mjs tests/session.test.mjs tests/i18n.test.mjs && node tests/rules.test.js && node tests/content.test.js && node tests/server.test.js",
+    "test:unit": "node --test tests/*.test.mjs && node tests/rules.test.js && node tests/content.test.js && node tests/server.test.js",
     "test:native": "node tests/native.mjs",
     "test:browser": "node tools/browser-play.mjs .",
     "package": "node tools/package-web.mjs",

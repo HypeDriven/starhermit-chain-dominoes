@@ -74,6 +74,15 @@ for (const [a, b] of [['easy', 'easy'], ['easy', 'medium'], ['medium', 'medium']
   const cfg = C.dailyToConfig(d1, 'Tester');
   const g = aiGame(cfg.seed + '-play', cfg.players.map(p => p.difficulty || 'medium'), cfg.ruleset);
   ok(g.state.phase === 'match-over', 'daily config plays to completion');
+  const previous = C.dailyForDate(new Date('2026-12-03T23:59:59Z'));
+  const fives = C.dailyForDate(new Date('2026-12-04T00:00:00Z'));
+  const later = C.dailyForDate(new Date('2026-12-04T23:59:59Z'));
+  ok(previous.ruleset.scoring === undefined, 'the preceding published table keeps its original rule');
+  ok(fives.ruleset.scoring === 'all-fives' && fives.seed === later.seed, 'new rotation starts with one shared All Fives deal');
+  const rotation = Array.from({length: 7}, (_, i) => C.dailyForDate(new Date(Date.UTC(2026, 11, 4 + i))));
+  ok(rotation.filter(d => d.ruleset.scoring === 'all-fives').length === 2, 'two weekly UTC tables use All Fives');
+  ok(rotation.some(d => d.ruleset.drawRule === 'none') && rotation.some(d => d.ruleset.drawRule === 'until-playable' && !d.ruleset.scoring),
+    'Block and Draw remain in the daily rotation');
 }
 
 /* ---------- journey difficulty curve sanity ---------- */

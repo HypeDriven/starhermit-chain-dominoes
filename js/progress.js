@@ -27,6 +27,7 @@
   'use strict';
 
   const SAVE_VERSION = 1;
+  const RULESETS = ['draw', 'block', 'all-fives'];
 
   /* --------------------------------------------------------- checksum */
   /** FNV-1a of a string, as the browser build checksummed its save. */
@@ -42,6 +43,7 @@
       tutorials: [],                 // completed tutorial ids
       achievements: {},              // key -> unlock timestamp (idempotent)
       stats: { matches: 0, wins: 0, streak: 0, bestStreak: 0, rounds: 0, dominos: 0 },
+      rulesets: {},                  // ruleset -> installation -> monotonic totals
       daily: {},                     // dateKey -> {score, won}
       masteryXP: 0,
     };
@@ -60,6 +62,7 @@
       tutorials: Array.isArray(p.tutorials) ? p.tutorials.filter((t) => typeof t === 'string') : [],
       achievements: Object.assign({}, obj(p.achievements) || {}),
       stats: Object.assign(base.stats, obj(p.stats) || {}),
+      rulesets: mergeRulesetRecords(p.rulesets, null),
       daily: Object.assign({}, obj(p.daily) || {}),
       masteryXP: Number(p.masteryXP) || 0,
     };
@@ -97,6 +100,7 @@
     });
     a.stats = a.stats || {};
     Object.keys(b.stats || {}).forEach((k) => { a.stats[k] = Math.max(Number(a.stats[k]) || 0, Number(b.stats[k]) || 0); });
+    a.rulesets = mergeRulesetRecords(a.rulesets, b.rulesets);
     a.daily = a.daily || {};
     Object.keys(b.daily || {}).forEach((key) => {
       const l = a.daily[key], r = b.daily[key];
@@ -104,6 +108,80 @@
     });
     a.masteryXP = Math.max(a.masteryXP || 0, b.masteryXP || 0);
     return a;
+  }
+
+  /* --------------------------------------------------- ruleset records */
+  function rulesKey(ruleset) {
+    if (ruleset?.scoring === 'all-fives') return 'all-fives';
+    return ruleset?.drawRule === 'none' ? 'block' : 'draw';
+  }
+
+  const count = n => Number.isSafeInteger(n) && n >= 0 ? n : 0;
+  const validWriter = id => typeof id === 'string' && /^d-[a-z0-9-]{1,48}$/.test(id);
+
+  // Counters for a given installation can only rise. Summing their union
+  // preserves independent offline matches, including after repeated merges.
+  function mergeRulesetRecords(a, b) {
+    const result = {};
+    for (const key of RULESETS) {
+      const one = {};
+      for (const source of [a, b]) {
+        for (const [id, raw] of Object.entries(obj(source?.[key]) || {})) {
+          if (!validWriter(id) || !obj(raw)) continue;
+          const prev = one[id];
+          const games = count(raw.games);
+          if (!games) continue;
+          one[id] = {
+            games: Math.max(prev?.games || 0, games),
+            wins: Math.max(prev?.wins || 0, Math.min(games, count(raw.wins))),
+            bestScore: Math.max(prev?.bestScore || 0, count(raw.bestScore)),
+          };
+        }
+      }
+      const ids = Object.keys(one).sort();
+      if (ids.length) result[key] = Object.fromEntries(ids.map(id => [id, one[id]]));
+    }
+    return result;
+  }
+
+  const WRITER_KEY = 'chaindominoes.ruleset-writer.v1';
+  let ephemeralWriter;
+  function writerId() {
+    const local = storageOf();
+    try {
+      const existing = local?.getItem(WRITER_KEY);
+      if (validWriter(existing)) return existing;
+    } catch (e) { /* unavailable */ }
+    if (!ephemeralWriter) {
+      ephemeralWriter = 'd-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2);
+    }
+    try { local?.setItem(WRITER_KEY, ephemeralWriter); } catch (e) { /* unavailable */ }
+    return ephemeralWriter;
+  }
+
+  function recordRulesetMatch(progress, ruleset, won, score, writer = writerId()) {
+    const id = validWriter(writer) ? writer : writerId();
+    const key = rulesKey(ruleset);
+    const buckets = progress.rulesets || (progress.rulesets = {});
+    const records = buckets[key] || (buckets[key] = {});
+    const entry = records[id] || { games: 0, wins: 0, bestScore: 0 };
+    records[id] = {
+      games: entry.games + 1,
+      wins: entry.wins + (won === true ? 1 : 0),
+      bestScore: Math.max(entry.bestScore, count(score)),
+    };
+  }
+
+  function rulesetStats(progress, key) {
+    let games = 0, wins = 0, bestScore = 0;
+    if (RULESETS.includes(key)) {
+      for (const record of Object.values(progress?.rulesets?.[key] || {})) {
+        games += record.games;
+        wins += record.wins;
+        bestScore = Math.max(bestScore, record.bestScore);
+      }
+    }
+    return { games, wins, winRate: games ? Math.round(wins * 1000 / games) / 10 : 0, bestScore };
   }
 
   /**
@@ -214,14 +292,35 @@
   // ruleset, seed, assists and duration of the finished ranked match.
   const LB_KEY = 'chaindominoes.localboard.v1';
   function storageOf() { return root.localStorage || null; }
-  function localBoard() {
-    try { const s = storageOf(); return JSON.parse((s && s.getItem(LB_KEY)) || '[]'); } catch (e) { return []; }
+  function localRulesKey(row) {
+    if (RULESETS.includes(row.rulesetKey)) return row.rulesetKey;
+    const ruleset = obj(row.ruleset);
+    if (ruleset && (ruleset.scoring === 'all-fives' || ['until-playable', 'one', 'none'].includes(ruleset.drawRule))) {
+      return rulesKey(ruleset);
+    }
+    return null;
+  }
+  function localBoard(key) {
+    try {
+      const s = storageOf(), rows = JSON.parse(s?.getItem(LB_KEY) || '[]');
+      if (!Array.isArray(rows)) return [];
+      const board = rows.filter(row => obj(row) && Number.isFinite(row.score))
+        .sort((a, b) => b.score - a.score || a.durationMs - b.durationMs);
+      return key ? board.filter(row => localRulesKey(row) === key) : board;
+    } catch (e) { return []; }
   }
   function localSubmit(entry) {
     const board = localBoard();
-    board.push(entry);
+    const key = localRulesKey(entry);
+    board.push(key ? { ...entry, rulesetKey: key } : entry);
     board.sort((a, b) => b.score - a.score || a.durationMs - b.durationMs);
-    try { const s = storageOf(); if (s) s.setItem(LB_KEY, JSON.stringify(board.slice(0, 100))); } catch (e) { /* full */ }
+    const sizes = new Map();
+    const trimmed = board.filter(row => {
+      const group = localRulesKey(row), n = sizes.get(group) || 0;
+      sizes.set(group, n + 1);
+      return n < 100;
+    });
+    try { storageOf()?.setItem(LB_KEY, JSON.stringify(trimmed)); } catch (e) { /* full */ }
     return board;
   }
 
@@ -229,5 +328,6 @@
     SAVE_VERSION, checksum, defaultProgress, normalize, docFromSave, mergeProgress, mergeDocs, fromBrowserSave,
     GAME_SETTINGS, GAME_SETTING_KEYS, DEFAULT_SETTINGS, BROWSER_SETTING_KEYS, checkSetting, gameSettingsFrom,
     ACHIEVEMENTS, unlock, telemetry, localBoard, localSubmit,
+    recordRulesetMatch, rulesetStats, rulesKey,
   };
 });

@@ -107,6 +107,16 @@
         "end": 12,
         "bottom": 10,
         "start": 12
+      },
+      "selected": {
+        "background": "$accent",
+        "border": {
+          "color": "#00000000"
+        },
+        "text": {
+          "color": "$ink-on-accent",
+          "weight": "700"
+        }
       }
     },
     ".btn-narrow": {
@@ -119,6 +129,16 @@
       "minWidth": 48,
       "text": {
         "size": 12.8
+      },
+      "selected": {
+        "background": "$accent",
+        "border": {
+          "color": "#00000000"
+        },
+        "text": {
+          "color": "$ink-on-accent",
+          "weight": "700"
+        }
       }
     },
     ".kbd": {
@@ -195,7 +215,8 @@
       "text": {
         "color": "$text",
         "size": 17.6,
-        "weight": "800"
+        "weight": "800",
+        "align": "center"
       },
       "hovered": {
         "border": {
@@ -492,6 +513,19 @@
       }
     },
     ".hud-clock": {
+      "background": "$panel-2",
+      "border": {
+        "width": 1,
+        "color": "$accent",
+        "style": "solid"
+      },
+      "radius": 999,
+      "padding": {
+        "top": 3,
+        "end": 10,
+        "bottom": 3,
+        "start": 10
+      },
       "text": {
         "color": "$accent",
         "weight": "800"
@@ -567,6 +601,36 @@
       },
       "padding": 14
     },
+    ".hud-card": {
+      "background": "$panel-soft",
+      "border": {
+        "width": 1,
+        "color": "$line",
+        "style": "solid"
+      },
+      "radius": 12,
+      "padding": 14
+    },
+    ".move-pill": {
+      "background": "$panel",
+      "border": {
+        "width": 1,
+        "color": "$line-strong",
+        "style": "solid"
+      },
+      "radius": 999,
+      "padding": {
+        "top": 5,
+        "end": 14,
+        "bottom": 5,
+        "start": 14
+      },
+      "text": {
+        "color": "$text",
+        "size": 13.6,
+        "weight": "600"
+      }
+    },
     ".rail-title": {
       "text": {
         "color": "$muted",
@@ -616,6 +680,12 @@
         "weight": "600",
         "align": "center"
       }
+    },
+    ".fives-banner": {
+      "background": "$panel",
+      "border": { "width": 1, "color": "$accent" },
+      "radius": 10,
+      "padding": { "top": 7, "end": 10, "bottom": 7, "start": 10 }
     },
     ".tutorial-banner": {
       "background": "$banner",
@@ -675,7 +745,7 @@
       "padding": {
         "top": 8,
         "end": 10,
-        "bottom": 10,
+        "bottom": 14,
         "start": 10
       }
     },
